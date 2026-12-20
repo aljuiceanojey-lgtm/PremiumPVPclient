@@ -6,43 +6,54 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.minecraft.client.KeyMapping;
 import org.lwjgl.glfw.GLFW;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 public class MonochromeClient implements ClientModInitializer {
 
-    public static final String MOD_ID = "monochrome";
-
-    public static final Logger LOGGER =
-            LoggerFactory.getLogger(MOD_ID);
-
-    private static KeyMapping openMenu;
+    public static KeyMapping menuKey;
+    public static KeyMapping webKey;
 
     @Override
     public void onInitializeClient() {
 
-        openMenu = KeyBindingHelper.registerKeyBinding(
+        menuKey = KeyBindingHelper.registerKeyBinding(
             new KeyMapping(
-                "Open Monochrome Menu",
+                "Open Monochrome",
                 InputConstants.Type.KEYSYM,
                 GLFW.GLFW_KEY_RIGHT_SHIFT,
                 KeyMapping.Category.MISC
             )
         );
 
+        webKey = KeyBindingHelper.registerKeyBinding(
+            new KeyMapping(
+                "Monochrome Web",
+                InputConstants.Type.KEYSYM,
+                GLFW.GLFW_KEY_F12,
+                KeyMapping.Category.MISC
+            )
+        );
+
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
 
-            while (openMenu.consumeClick()) {
+            while (menuKey.consumeClick()) {
 
-                if (client.screen == null
-                        && client.player != null) {
+                if (client.player != null
+                        && client.screen == null) {
 
                     client.setScreen(new PremiumMenu());
                 }
             }
-        });
 
-        LOGGER.info("Monochrome loaded successfully!");
-        LOGGER.info("Press RIGHT SHIFT to open the menu.");
+            while (webKey.consumeClick()) {
+
+                if (client.player != null
+                        && client.level != null
+                        && client.screen == null
+                        && WebModule.enabled) {
+
+                    WebModule.activate(client);
+                }
+            }
+        });
     }
 }
