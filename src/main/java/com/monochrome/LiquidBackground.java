@@ -2,20 +2,21 @@ package com.monochrome;
 
 import net.minecraft.client.gui.GuiGraphics;
 
-public class LiquidBackground {
+public final class LiquidBackground {
+
+    private static final int STRIPS = 36;
+
+    private static double time = 0.0;
+    private static long previous = System.nanoTime();
 
     private static boolean animated = true;
 
-    private static double time = 0.0;
-
-    private static long lastTime = System.nanoTime();
+    public static void toggle() {
+        animated = !animated;
+    }
 
     public static boolean isAnimated() {
         return animated;
-    }
-
-    public static void toggle() {
-        animated = !animated;
     }
 
     public static void render(
@@ -25,100 +26,84 @@ public class LiquidBackground {
     ) {
         long now = System.nanoTime();
 
-        double delta = Math.min(
-            (now - lastTime) / 1_000_000_000.0,
-            0.1
+        double dt = Math.min(
+            (now - previous) / 1_000_000_000.0,
+            0.05
         );
 
-        lastTime = now;
+        previous = now;
 
         if (animated) {
-            time += delta * 0.38;
+            time += dt * 0.40;
         }
 
-        int stepX = 4;
-        int stepY = 12;
-
-        for (int x = 0; x < width; x += stepX) {
-
-            double u = (double) x / width;
-
-            int previousColor = sample(u, 0.0);
-
-            for (int y = 0; y < height; y += stepY) {
-
-                int bottom = Math.min(y + stepY, height);
-
-                double v = (double) bottom / height;
-
-                int nextColor = sample(u, v);
-
-                graphics.fillGradient(
-                    x,
-                    y,
-                    Math.min(x + stepX, width),
-                    bottom,
-                    previousColor,
-                    nextColor
-                );
-
-                previousColor = nextColor;
-            }
-        }
-
-        // Slight dark tint
         graphics.fill(
-            0,
-            0,
-            width,
-            height,
-            0x18000000
+            0, 0, width, height,
+            0x65000000
         );
-    }
 
-    private static int sample(double u, double v) {
+        for (int i = 0; i < STRIPS; i++) {
 
-        double t = time;
+            int x1 = i * width / STRIPS;
+            int x2 = (i + 1) * width / STRIPS;
 
-        double warpX =
-            Math.sin(v * 6.0 + t) * 0.17
-            + Math.cos(u * 4.0 - t * 0.8) * 0.12;
+            double u = (double) i / STRIPS;
 
-        double warpY =
-            Math.cos(u * 7.0 - t) * 0.15
-            + Math.sin(v * 5.0 + t * 0.7) * 0.12;
+            double wave =
+                Math.sin(u * 5.3 + time) * 0.16
+                + Math.cos(u * 8.0 - time * 0.7) * 0.08;
 
-        double px = u + warpX;
-        double py = v + warpY;
+            double wave2 =
+                Math.cos(u * 4.2 + time * 0.8) * 0.10;
 
-        double wave1 =
-            Math.sin(px * 8.0 + py * 4.0 + t);
-
-        double wave2 =
-            Math.cos(py * 9.0 - px * 5.0 - t * 0.7);
-
-        double wave3 =
-            Math.sin(
-                px * 5.0
-                + py * 8.0
-                + Math.cos(t)
+            int first = (int) (
+                height * (0.30 + wave)
             );
 
-        double liquid =
-            (wave1 + wave2 + wave3) / 3.0;
+            int second = (int) (
+                height * (0.73 + wave2)
+            );
 
-        double brightness =
-            0.5 + 0.5 * Math.tanh(liquid * 2.8);
+            first = Math.max(
+                1,
+                Math.min(height - 2, first)
+            );
 
-        brightness = Math.pow(brightness, 1.55);
+            second = Math.max(
+                first + 1,
+                Math.min(height - 1, second)
+            );
 
-        int shade = (int) (7 + brightness * 235);
+            int shade = (int) (
+                120 + 70 * Math.sin(u * 5.0 + time)
+            );
 
-        shade = Math.max(0, Math.min(255, shade));
+            int light =
+                (120 << 24)
+                | (shade << 16)
+                | (shade << 8)
+                | shade;
 
-        return (178 << 24)
-            | (shade << 16)
-            | (shade << 8)
-            | shade;
+            graphics.fillGradient(
+                x1, 0,
+                x2, first,
+                0x92030303,
+                light
+            );
+
+            graphics.fillGradient(
+                x1, first,
+                x2, second,
+                light,
+                0x960B0B0B
+            );
+
+            graphics.fillGradient(
+                x1, second,
+                x2, height,
+                0x960B0B0B,
+                0x62787878
+            );
+        }
     }
 }
