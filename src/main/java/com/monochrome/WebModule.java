@@ -28,13 +28,32 @@ public final class WebModule {
         BOTH
     }
 
-    public static TargetMode targetMode = TargetMode.PLAYER;
+    public static TargetMode targetMode =
+            TargetMode.PLAYER;
 
     private static final double RANGE = 4.5;
 
-    private static final double PREDICTION_TICKS = 1.5;
+    private static final double PREDICTION_TICKS =
+            1.5;
 
-    private static final double MAX_PREDICTION = 0.45;
+    private static final double MAX_PREDICTION =
+            0.45;
+
+    private static final Direction[] DIRECTIONS = {
+
+        Direction.DOWN,
+
+        Direction.NORTH,
+        Direction.SOUTH,
+
+        Direction.WEST,
+        Direction.EAST,
+
+        Direction.UP
+    };
+
+    private WebModule() {
+    }
 
     public static void cycleTarget() {
 
@@ -65,19 +84,22 @@ public final class WebModule {
 
         InteractionHand hand;
 
-        if (mc.player.getMainHandItem().is(Items.COBWEB)) {
+        if (mc.player.getMainHandItem()
+                .is(Items.COBWEB)) {
 
             hand = InteractionHand.MAIN_HAND;
 
-        } else if (
-            mc.player.getOffhandItem().is(Items.COBWEB)
-        ) {
+        } else if (mc.player.getOffhandItem()
+                .is(Items.COBWEB)) {
 
             hand = InteractionHand.OFF_HAND;
 
         } else {
 
-            message(mc, "Hold a cobweb in either hand.");
+            message(
+                mc,
+                "Hold cobwebs in either hand."
+            );
 
             return;
         }
@@ -88,7 +110,9 @@ public final class WebModule {
 
             message(
                 mc,
-                "No visible " + getTargetName() + " target."
+                "No visible "
+                    + getTargetName()
+                    + " target."
             );
 
             return;
@@ -98,16 +122,29 @@ public final class WebModule {
 
         BlockPos destination = feet;
 
-        // A second press can place a web above
-        // an existing web at the target's feet.
-        if (mc.level.getBlockState(feet)
-                .is(Blocks.COBWEB)) {
+        boolean existingWeb =
+            mc.level.getBlockState(feet)
+                .is(Blocks.COBWEB);
+
+        if (existingWeb) {
 
             destination = feet.above();
 
+            if (mc.level.getBlockState(destination)
+                    .is(Blocks.COBWEB)) {
+
+                message(
+                    mc,
+                    "Target already has two webs."
+                );
+
+                return;
+            }
+
         } else if (prediction) {
 
-            BlockPos predicted = predictPosition(target);
+            BlockPos predicted =
+                predictPosition(target);
 
             if (mc.level.getBlockState(predicted)
                     .canBeReplaced()) {
@@ -116,33 +153,28 @@ public final class WebModule {
             }
         }
 
-        BlockHitResult hit = findPlacement(
-            mc,
-            destination
-        );
+        BlockHitResult hit =
+            findPlacement(mc, destination);
 
-        // Fall back to the actual feet position if
-        // the predicted location is unavailable.
+        // Prediction fallback.
         if (hit == null
                 && !destination.equals(feet)
-                && !mc.level.getBlockState(feet)
-                    .is(Blocks.COBWEB)) {
+                && !existingWeb) {
 
-            destination = feet;
-
-            hit = findPlacement(mc, destination);
+            hit = findPlacement(mc, feet);
         }
 
         if (hit == null) {
 
             message(
                 mc,
-                "No valid placement surface in reach."
+                "No valid surface in reach."
             );
 
             return;
         }
 
+        // A single normal interaction per activation.
         var result = mc.gameMode.useItemOn(
             mc.player,
             hand,
@@ -156,7 +188,8 @@ public final class WebModule {
             message(
                 mc,
                 "Interaction sent: "
-                    + target.getDisplayName().getString()
+                    + target.getDisplayName()
+                        .getString()
             );
 
         } else {
@@ -178,12 +211,15 @@ public final class WebModule {
 
         Vec3 eye = mc.player.getEyePosition();
 
-        Vec3 forward = mc.player.getViewVector(1.0F);
+        Vec3 forward =
+            mc.player.getViewVector(1.0F);
 
-        var entities = mc.level.getEntitiesOfClass(
-            LivingEntity.class,
-            mc.player.getBoundingBox().inflate(RANGE)
-        );
+        var entities =
+            mc.level.getEntitiesOfClass(
+                LivingEntity.class,
+                mc.player.getBoundingBox()
+                    .inflate(RANGE)
+            );
 
         for (LivingEntity entity : entities) {
 
@@ -207,30 +243,33 @@ public final class WebModule {
                 continue;
             }
 
-            if (!mc.player.hasLineOfSight(entity)) {
+            double distance =
+                mc.player.distanceToSqr(entity);
+
+            if (distance >= bestDistance) {
                 continue;
             }
 
             Vec3 center =
-                entity.getBoundingBox().getCenter();
+                entity.getBoundingBox()
+                    .getCenter();
 
             Vec3 direction =
-                center.subtract(eye).normalize();
+                center.subtract(eye)
+                    .normalize();
 
-            // Forward-facing visibility cone.
+            // Ignore targets outside the forward cone.
             if (forward.dot(direction) < 0.65) {
                 continue;
             }
 
-            double distance =
-                mc.player.distanceToSqr(entity);
-
-            if (distance < bestDistance) {
-
-                nearest = entity;
-
-                bestDistance = distance;
+            // Ignore targets behind solid obstacles.
+            if (!mc.player.hasLineOfSight(entity)) {
+                continue;
             }
+
+            nearest = entity;
+            bestDistance = distance;
         }
 
         return nearest;
@@ -260,21 +299,28 @@ public final class WebModule {
 
         Vec3 position = target.position();
 
-        Vec3 velocity = target.getDeltaMovement();
+        Vec3 velocity =
+            target.getDeltaMovement();
 
-        double offsetX = Math.max(
+        double offsetX =
+            velocity.x * PREDICTION_TICKS;
+
+        double offsetZ =
+            velocity.z * PREDICTION_TICKS;
+
+        offsetX = Math.max(
             -MAX_PREDICTION,
             Math.min(
                 MAX_PREDICTION,
-                velocity.x * PREDICTION_TICKS
+                offsetX
             )
         );
 
-        double offsetZ = Math.max(
+        offsetZ = Math.max(
             -MAX_PREDICTION,
             Math.min(
                 MAX_PREDICTION,
-                velocity.z * PREDICTION_TICKS
+                offsetZ
             )
         );
 
@@ -296,25 +342,13 @@ public final class WebModule {
             return null;
         }
 
-        Vec3 eye = mc.player.getEyePosition();
+        Vec3 eye =
+            mc.player.getEyePosition();
 
         double reach =
             mc.player.blockInteractionRange();
 
-        Direction[] directions = {
-
-            Direction.DOWN,
-
-            Direction.NORTH,
-            Direction.SOUTH,
-
-            Direction.WEST,
-            Direction.EAST,
-
-            Direction.UP
-        };
-
-        for (Direction direction : directions) {
+        for (Direction direction : DIRECTIONS) {
 
             BlockPos support =
                 destination.relative(direction);
@@ -330,9 +364,11 @@ public final class WebModule {
                 continue;
             }
 
-            Direction face = direction.getOpposite();
+            Direction face =
+                direction.getOpposite();
 
-            Vec3 center = Vec3.atCenterOf(support);
+            Vec3 center =
+                Vec3.atCenterOf(support);
 
             Vec3 hitPosition = center.add(
 
@@ -349,21 +385,22 @@ public final class WebModule {
                 continue;
             }
 
-            BlockHitResult hit = mc.level.clip(
+            BlockHitResult hit =
+                mc.level.clip(
 
-                new ClipContext(
+                    new ClipContext(
 
-                    eye,
+                        eye,
 
-                    hitPosition,
+                        hitPosition,
 
-                    ClipContext.Block.OUTLINE,
+                        ClipContext.Block.OUTLINE,
 
-                    ClipContext.Fluid.NONE,
+                        ClipContext.Fluid.NONE,
 
-                    mc.player
-                )
-            );
+                        mc.player
+                    )
+                );
 
             if (hit.getType()
                     != HitResult.Type.BLOCK) {
@@ -371,7 +408,8 @@ public final class WebModule {
                 continue;
             }
 
-            if (!hit.getBlockPos().equals(support)) {
+            if (!hit.getBlockPos()
+                    .equals(support)) {
 
                 continue;
             }
