@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "monochrome",
+  "version": "1.0.0",
+  "name": "Monochrome",
+  "description": "Premium animated monochrome liquid GUI.",
+  "authors": [
+    "Monochrome"
+  ],
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "com.monochrome.MonochromeClient"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.18.0",
+    "minecraft": "1.21.11",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}
