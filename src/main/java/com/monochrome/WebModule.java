@@ -5,6 +5,8 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ClipContext;
@@ -19,129 +21,214 @@ public final class WebModule {
 
     public static boolean prediction = true;
 
-    private static final double PREDICTION_TICKS = 2.0;
+    public enum TargetMode {
 
-    private static final double TARGET_RANGE = 4.5;
+        PLAYER,
+        MOB,
+        BOTH
+    }
+
+    public static TargetMode targetMode = TargetMode.PLAYER;
+
+    private static final double RANGE = 4.5;
+
+    private static final double PREDICTION_TICKS = 1.5;
+
+    private static final double MAX_PREDICTION = 0.45;
+
+    public static void cycleTarget() {
+
+        targetMode = switch (targetMode) {
+
+            case PLAYER -> TargetMode.MOB;
+
+            case MOB -> TargetMode.BOTH;
+
+            case BOTH -> TargetMode.PLAYER;
+        };
+    }
+
+    public static String getTargetName() {
+
+        return targetMode.name();
+    }
 
     public static void activate(Minecraft mc) {
 
-        if (mc.player == null
+        if (!enabled
+                || mc.player == null
                 || mc.level == null
                 || mc.gameMode == null) {
+
             return;
         }
 
-        if (!mc.player.getMainHandItem().is(Items.COBWEB)) {
+        InteractionHand hand;
 
-            message(mc, "Hold a cobweb in your main hand.");
+        if (mc.player.getMainHandItem().is(Items.COBWEB)) {
+
+            hand = InteractionHand.MAIN_HAND;
+
+        } else if (
+            mc.player.getOffhandItem().is(Items.COBWEB)
+        ) {
+
+            hand = InteractionHand.OFF_HAND;
+
+        } else {
+
+            message(mc, "Hold a cobweb in either hand.");
+
             return;
         }
 
-        Player target = findTarget(mc);
+        LivingEntity target = findTarget(mc);
 
         if (target == null) {
 
-            message(mc, "No visible target.");
+            message(
+                mc,
+                "No visible " + getTargetName() + " target."
+            );
+
             return;
         }
 
-        Vec3 position = target.position();
+        BlockPos feet = target.blockPosition();
 
-        if (prediction) {
+        BlockPos destination = feet;
 
-            Vec3 velocity = target.getDeltaMovement();
-
-            double offsetX = Math.max(
-                -0.75,
-                Math.min(
-                    0.75,
-                    velocity.x * PREDICTION_TICKS
-                )
-            );
-
-            double offsetZ = Math.max(
-                -0.75,
-                Math.min(
-                    0.75,
-                    velocity.z * PREDICTION_TICKS
-                )
-            );
-
-            position = position.add(
-                offsetX,
-                0,
-                offsetZ
-            );
-        }
-
-        BlockPos placement = BlockPos.containing(position);
-
-        // If a web already exists at the feet,
-        // try the block immediately above it.
-        if (mc.level.getBlockState(placement)
+        // A second press can place a web above
+        // an existing web at the target's feet.
+        if (mc.level.getBlockState(feet)
                 .is(Blocks.COBWEB)) {
 
-            placement = placement.above();
+            destination = feet.above();
+
+        } else if (prediction) {
+
+            BlockPos predicted = predictPosition(target);
+
+            if (mc.level.getBlockState(predicted)
+                    .canBeReplaced()) {
+
+                destination = predicted;
+            }
         }
 
-        if (!mc.level.getBlockState(placement)
-                .canBeReplaced()) {
+        BlockHitResult hit = findPlacement(
+            mc,
+            destination
+        );
 
-            message(mc, "Placement blocked.");
+        // Fall back to the actual feet position if
+        // the predicted location is unavailable.
+        if (hit == null
+                && !destination.equals(feet)
+                && !mc.level.getBlockState(feet)
+                    .is(Blocks.COBWEB)) {
+
+            destination = feet;
+
+            hit = findPlacement(mc, destination);
+        }
+
+        if (hit == null) {
+
+            message(
+                mc,
+                "No valid placement surface in reach."
+            );
+
             return;
         }
 
-        if (!placeWeb(mc, placement)) {
+        var result = mc.gameMode.useItemOn(
+            mc.player,
+            hand,
+            hit
+        );
 
-            message(mc, "No reachable placement surface.");
+        if (result.consumesAction()) {
+
+            mc.player.swing(hand);
+
+            message(
+                mc,
+                "Interaction sent: "
+                    + target.getDisplayName().getString()
+            );
+
+        } else {
+
+            message(
+                mc,
+                "Placement interaction rejected."
+            );
         }
     }
 
-    private static Player findTarget(Minecraft mc) {
+    private static LivingEntity findTarget(
+            Minecraft mc
+    ) {
 
-        Player nearest = null;
+        LivingEntity nearest = null;
 
-        double bestDistance =
-            TARGET_RANGE * TARGET_RANGE;
+        double bestDistance = RANGE * RANGE;
 
         Vec3 eye = mc.player.getEyePosition();
 
-        Vec3 forward =
-            mc.player.getViewVector(1.0F);
+        Vec3 forward = mc.player.getViewVector(1.0F);
 
-        for (Player player : mc.level.players()) {
+        var entities = mc.level.getEntitiesOfClass(
+            LivingEntity.class,
+            mc.player.getBoundingBox().inflate(RANGE)
+        );
 
-            if (player == mc.player) {
+        for (LivingEntity entity : entities) {
+
+            if (entity == mc.player) {
                 continue;
             }
 
-            if (!player.isAlive()
-                    || player.isSpectator()
-                    || player.isInvisibleTo(mc.player)) {
+            if (!entity.isAlive()) {
                 continue;
             }
 
-            if (!mc.player.hasLineOfSight(player)) {
+            if (entity.isSpectator()) {
+                continue;
+            }
+
+            if (entity.isInvisibleTo(mc.player)) {
+                continue;
+            }
+
+            if (!validTargetType(entity)) {
+                continue;
+            }
+
+            if (!mc.player.hasLineOfSight(entity)) {
                 continue;
             }
 
             Vec3 center =
-                player.getBoundingBox().getCenter();
+                entity.getBoundingBox().getCenter();
 
             Vec3 direction =
                 center.subtract(eye).normalize();
 
-            // Restrict targeting to a forward-facing cone.
-            if (forward.dot(direction) < 0.82) {
+            // Forward-facing visibility cone.
+            if (forward.dot(direction) < 0.65) {
                 continue;
             }
 
             double distance =
-                mc.player.distanceToSqr(player);
+                mc.player.distanceToSqr(entity);
 
             if (distance < bestDistance) {
 
-                nearest = player;
+                nearest = entity;
+
                 bestDistance = distance;
             }
         }
@@ -149,93 +236,168 @@ public final class WebModule {
         return nearest;
     }
 
-    private static boolean placeWeb(
+    private static boolean validTargetType(
+            LivingEntity entity
+    ) {
+
+        return switch (targetMode) {
+
+            case PLAYER ->
+                entity instanceof Player;
+
+            case MOB ->
+                entity instanceof Mob;
+
+            case BOTH ->
+                entity instanceof Player
+                    || entity instanceof Mob;
+        };
+    }
+
+    private static BlockPos predictPosition(
+            LivingEntity target
+    ) {
+
+        Vec3 position = target.position();
+
+        Vec3 velocity = target.getDeltaMovement();
+
+        double offsetX = Math.max(
+            -MAX_PREDICTION,
+            Math.min(
+                MAX_PREDICTION,
+                velocity.x * PREDICTION_TICKS
+            )
+        );
+
+        double offsetZ = Math.max(
+            -MAX_PREDICTION,
+            Math.min(
+                MAX_PREDICTION,
+                velocity.z * PREDICTION_TICKS
+            )
+        );
+
+        return BlockPos.containing(
+            position.x + offsetX,
+            position.y,
+            position.z + offsetZ
+        );
+    }
+
+    private static BlockHitResult findPlacement(
             Minecraft mc,
             BlockPos destination
     ) {
+
+        if (!mc.level.getBlockState(destination)
+                .canBeReplaced()) {
+
+            return null;
+        }
 
         Vec3 eye = mc.player.getEyePosition();
 
         double reach =
             mc.player.blockInteractionRange();
 
-        for (Direction direction : Direction.values()) {
+        Direction[] directions = {
+
+            Direction.DOWN,
+
+            Direction.NORTH,
+            Direction.SOUTH,
+
+            Direction.WEST,
+            Direction.EAST,
+
+            Direction.UP
+        };
+
+        for (Direction direction : directions) {
 
             BlockPos support =
                 destination.relative(direction);
 
-            if (mc.level.getBlockState(support)
-                    .canBeReplaced()) {
+            var state =
+                mc.level.getBlockState(support);
+
+            if (state.isAir()) {
+                continue;
+            }
+
+            if (state.canBeReplaced()) {
                 continue;
             }
 
             Direction face = direction.getOpposite();
 
-            Vec3 hitPosition =
-                Vec3.atCenterOf(support).add(
-                    face.getStepX() * 0.499,
-                    face.getStepY() * 0.499,
-                    face.getStepZ() * 0.499
-                );
+            Vec3 center = Vec3.atCenterOf(support);
+
+            Vec3 hitPosition = center.add(
+
+                face.getStepX() * 0.49,
+
+                face.getStepY() * 0.49,
+
+                face.getStepZ() * 0.49
+            );
 
             if (eye.distanceToSqr(hitPosition)
                     > reach * reach) {
+
                 continue;
             }
 
             BlockHitResult hit = mc.level.clip(
+
                 new ClipContext(
+
                     eye,
+
                     hitPosition,
+
                     ClipContext.Block.OUTLINE,
+
                     ClipContext.Fluid.NONE,
+
                     mc.player
                 )
             );
 
             if (hit.getType()
                     != HitResult.Type.BLOCK) {
+
                 continue;
             }
 
             if (!hit.getBlockPos().equals(support)) {
+
                 continue;
             }
 
             if (hit.getDirection() != face) {
+
                 continue;
             }
 
-            var result = mc.gameMode.useItemOn(
-                mc.player,
-                InteractionHand.MAIN_HAND,
-                hit
-            );
-
-            if (result.consumesAction()) {
-
-                mc.player.swing(
-                    InteractionHand.MAIN_HAND
-                );
-
-                return true;
-            }
-
-            // Only one interaction attempt per press.
-            return false;
+            return hit;
         }
 
-        return false;
+        return null;
     }
 
     private static void message(
             Minecraft mc,
             String text
     ) {
+
         if (mc.player != null) {
 
             mc.player.displayClientMessage(
-                Component.literal("Web | " + text),
+                Component.literal(
+                    "WEB | " + text
+                ),
                 true
             );
         }
