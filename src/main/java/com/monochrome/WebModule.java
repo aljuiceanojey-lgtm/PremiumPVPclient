@@ -11,12 +11,13 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
-import java.util.HashMap;
-import java.util.Map;
+import java.util.LinkedHashSet;
+import java.util.Set;
 
 public final class WebModule {
 
@@ -29,34 +30,56 @@ public final class WebModule {
     public enum TargetMode {
 
         PLAYER,
+
         MOB,
+
         BOTH
     }
 
     public static TargetMode targetMode =
             TargetMode.PLAYER;
 
-    private static final double RANGE = 4.5;
+    private static final double TARGET_RANGE = 4.5;
 
-    private static final double MAX_PREDICTION = 0.65;
-
-    private static final Map<Integer, Vec3> positions =
-            new HashMap<>();
-
-    private static final Map<Integer, Vec3> movement =
-            new HashMap<>();
-
-    private static Object previousLevel;
+    private static final int CONFIRM_TICKS = 14;
 
     private static final Direction[] DIRECTIONS = {
 
         Direction.DOWN,
+
         Direction.NORTH,
+
         Direction.SOUTH,
+
         Direction.WEST,
+
         Direction.EAST,
+
         Direction.UP
     };
+
+    private static final double[] PREDICTION_STEPS = {
+
+        1.0,
+
+        0.70,
+
+        0.35,
+
+        0.0
+    };
+
+    private static LivingEntity pendingTarget;
+
+    private static BlockPos pendingWeb;
+
+    private static BlockPos pendingBase;
+
+    private static Object pendingLevel;
+
+    private static int pendingTicks;
+
+    private static boolean webObserved;
 
     private WebModule() {
     }
@@ -72,6 +95,8 @@ public final class WebModule {
             case BOTH -> TargetMode.PLAYER;
         };
 
+        clearPending();
+
         AutoTrap.clear();
     }
 
@@ -82,96 +107,104 @@ public final class WebModule {
 
     public static void tick(Minecraft mc) {
 
-        if (mc.level != previousLevel) {
-
-            positions.clear();
-            movement.clear();
-
-            previousLevel = mc.level;
-        }
+        MovementPrediction.tick(mc);
 
         if (!enabled
-                || !prediction
                 || mc.player == null
                 || mc.level == null) {
 
-            positions.clear();
-            movement.clear();
+            clearPending();
 
             return;
         }
 
-        var entities = mc.level.getEntitiesOfClass(
+        if (pendingTarget == null
+                || pendingWeb == null) {
 
-            LivingEntity.class,
-
-            mc.player.getBoundingBox().inflate(7.0)
-        );
-
-        Map<Integer, Vec3> current = new HashMap<>();
-
-        for (LivingEntity entity : entities) {
-
-            if (entity == mc.player
-                    || !entity.isAlive()
-                    || !validTargetType(entity)) {
-
-                continue;
-            }
-
-            int id = entity.getId();
-
-            Vec3 now = entity.position();
-
-            Vec3 previous = positions.get(id);
-
-            current.put(id, now);
-
-            if (previous == null) {
-
-                movement.put(id, Vec3.ZERO);
-
-                continue;
-            }
-
-            Vec3 difference = now.subtract(previous);
-
-            // Ignore large teleport-like movements.
-            if (difference.lengthSqr() > 4.0) {
-
-                movement.put(id, Vec3.ZERO);
-
-                continue;
-            }
-
-            Vec3 oldVelocity =
-                movement.getOrDefault(id, Vec3.ZERO);
-
-            Vec3 horizontal = new Vec3(
-
-                difference.x,
-
-                0,
-
-                difference.z
-            );
-
-            // Smooth recent movement.
-            Vec3 smoothed = oldVelocity.scale(0.30)
-                .add(horizontal.scale(0.70));
-
-            if (horizontal.lengthSqr() < 0.0001) {
-
-                smoothed = Vec3.ZERO;
-            }
-
-            movement.put(id, smoothed);
+            return;
         }
 
-        positions.clear();
-        positions.putAll(current);
+        if (mc.level != pendingLevel
+                || !pendingTarget.isAlive()
+                || pendingTarget.isRemoved()) {
 
-        movement.keySet().retainAll(current.keySet());
+            clearPending();
+
+            return;
+        }
+
+        pendingTicks++;
+
+        boolean webPresent =
+            mc.level.getBlockState(pendingWeb)
+                .is(Blocks.COBWEB);
+
+        if (webPresent) {
+
+            webObserved = true;
+
+            AABB webBox = new AABB(pendingWeb);
+
+            boolean targetInside =
+                pendingTarget.getBoundingBox()
+                    .intersects(webBox);
+
+            if (targetInside) {
+
+                message(
+
+                    mc,
+
+                    "Caught: "
+                        + pendingTarget.getDisplayName()
+                            .getString()
+                );
+
+                if (autoTrap
+                        && mc.level.getBlockState(pendingBase)
+                            .is(Blocks.COBWEB)) {
+
+                    AutoTrap.watch(
+
+                        mc,
+
+                        pendingTarget,
+
+                        pendingBase,
+
+                        pendingWeb
+                    );
+                }
+
+                clearPending();
+
+                return;
+            }
+        }
+
+        if (pendingTicks >= CONFIRM_TICKS) {
+
+            if (webObserved) {
+
+                message(
+
+                    mc,
+
+                    "Web placed, target missed."
+                );
+
+            } else {
+
+                message(
+
+                    mc,
+
+                    "Web placement not confirmed."
+                );
+            }
+
+            clearPending();
+        }
     }
 
     public static void activate(Minecraft mc) {
@@ -198,7 +231,12 @@ public final class WebModule {
 
         } else {
 
-            message(mc, "Hold cobwebs in either hand.");
+            message(
+
+                mc,
+
+                "Hold a cobweb in either hand."
+            );
 
             return;
         }
@@ -208,73 +246,262 @@ public final class WebModule {
         if (target == null) {
 
             message(
+
                 mc,
-                "No visible " + getTargetName() + " target."
+
+                "No visible "
+                    + getTargetName()
+                    + " target."
             );
 
             return;
         }
 
-        BlockPos feet = target.blockPosition();
+        BlockPos existingWeb =
+            findIntersectingWeb(mc, target);
 
-        BlockPos destination = feet;
+        if (existingWeb != null) {
 
-        boolean existingWeb =
-            mc.level.getBlockState(feet)
-                .is(Blocks.COBWEB);
+            BlockPos upper = existingWeb.above();
 
-        if (existingWeb) {
-
-            destination = feet.above();
-
-            if (mc.level.getBlockState(destination)
+            if (mc.level.getBlockState(upper)
                     .is(Blocks.COBWEB)) {
 
-                message(mc, "Target already has two webs.");
+                message(
+
+                    mc,
+
+                    "Target already has two webs."
+                );
 
                 if (autoTrap) {
 
                     AutoTrap.watch(
+
                         mc,
+
                         target,
-                        feet,
-                        feet
+
+                        existingWeb,
+
+                        existingWeb
                     );
                 }
 
                 return;
             }
 
-        } else if (prediction) {
+            BlockHitResult upperHit =
+                findPlacement(mc, upper);
 
-            BlockPos predicted =
-                predictPosition(mc, target);
+            if (upperHit == null) {
 
-            if (mc.level.getBlockState(predicted)
-                    .canBeReplaced()) {
+                message(
 
-                destination = predicted;
+                    mc,
+
+                    "Upper web placement unavailable."
+                );
+
+                return;
             }
-        }
 
-        BlockHitResult hit =
-            findPlacement(mc, destination);
+            place(
 
-        if (hit == null
-                && !destination.equals(feet)
-                && !existingWeb) {
+                mc,
 
-            destination = feet;
+                target,
 
-            hit = findPlacement(mc, destination);
-        }
+                upper,
 
-        if (hit == null) {
+                existingWeb,
 
-            message(mc, "No valid placement surface.");
+                upperHit,
+
+                hand
+            );
 
             return;
         }
+
+        Set<BlockPos> candidates =
+            createCandidates(mc, target);
+
+        for (BlockPos candidate : candidates) {
+
+            if (!isValidDestination(
+                    mc,
+                    candidate
+            )) {
+
+                continue;
+            }
+
+            BlockHitResult hit =
+                findPlacement(mc, candidate);
+
+            if (hit == null) {
+
+                continue;
+            }
+
+            place(
+
+                mc,
+
+                target,
+
+                candidate,
+
+                candidate,
+
+                hit,
+
+                hand
+            );
+
+            // One placement interaction per activation.
+            return;
+        }
+
+        message(
+
+            mc,
+
+            "No reachable web placement."
+        );
+    }
+
+    private static Set<BlockPos> createCandidates(
+            Minecraft mc,
+            LivingEntity target
+    ) {
+
+        Set<BlockPos> candidates =
+            new LinkedHashSet<>();
+
+        if (prediction) {
+
+            for (double step : PREDICTION_STEPS) {
+
+                Vec3 predicted =
+                    MovementPrediction.predict(
+
+                        mc,
+
+                        target,
+
+                        step
+                    );
+
+                BlockPos position =
+                    BlockPos.containing(predicted);
+
+                candidates.add(position);
+            }
+        }
+
+        // Actual target position.
+        candidates.add(target.blockPosition());
+
+        // Additional candidates when the target
+        // is standing across a block boundary.
+        AABB box = target.getBoundingBox();
+
+        double y = box.minY + 0.05;
+
+        double minX = box.minX + 0.05;
+
+        double maxX = box.maxX - 0.05;
+
+        double minZ = box.minZ + 0.05;
+
+        double maxZ = box.maxZ - 0.05;
+
+        candidates.add(
+
+            BlockPos.containing(
+
+                minX,
+
+                y,
+
+                minZ
+            )
+        );
+
+        candidates.add(
+
+            BlockPos.containing(
+
+                maxX,
+
+                y,
+
+                minZ
+            )
+        );
+
+        candidates.add(
+
+            BlockPos.containing(
+
+                minX,
+
+                y,
+
+                maxZ
+            )
+        );
+
+        candidates.add(
+
+            BlockPos.containing(
+
+                maxX,
+
+                y,
+
+                maxZ
+            )
+        );
+
+        return candidates;
+    }
+
+    private static boolean isValidDestination(
+            Minecraft mc,
+            BlockPos position
+    ) {
+
+        var state =
+            mc.level.getBlockState(position);
+
+        if (!state.canBeReplaced()) {
+
+            return false;
+        }
+
+        // Avoid placing a web inside yourself.
+        AABB destination = new AABB(position);
+
+        if (mc.player.getBoundingBox()
+                .intersects(destination)) {
+
+            return false;
+        }
+
+        return true;
+    }
+
+    private static void place(
+            Minecraft mc,
+            LivingEntity target,
+            BlockPos destination,
+            BlockPos base,
+            BlockHitResult hit,
+            InteractionHand hand
+    ) {
 
         var result = mc.gameMode.useItemOn(
 
@@ -285,34 +512,46 @@ public final class WebModule {
             hit
         );
 
-        if (result.consumesAction()) {
-
-            mc.player.swing(hand);
+        if (!result.consumesAction()) {
 
             message(
+
                 mc,
-                "Interaction sent: "
-                    + target.getDisplayName().getString()
+
+                "Interaction rejected."
             );
 
-            if (autoTrap) {
-
-                BlockPos base = existingWeb
-                    ? feet
-                    : destination;
-
-                AutoTrap.watch(
-                    mc,
-                    target,
-                    base,
-                    destination
-                );
-            }
-
-        } else {
-
-            message(mc, "Placement interaction rejected.");
+            return;
         }
+
+        mc.player.swing(hand);
+
+        pendingTarget = target;
+
+        pendingWeb = destination.immutable();
+
+        pendingBase = base.immutable();
+
+        pendingLevel = mc.level;
+
+        pendingTicks = 0;
+
+        webObserved = false;
+
+        String mode = prediction
+
+            ? MovementPrediction
+                .getMotionType(mc, target)
+                .name()
+
+            : "DIRECT";
+
+        message(
+
+            mc,
+
+            "Tracking: " + mode
+        );
     }
 
     private static LivingEntity findTarget(
@@ -321,24 +560,32 @@ public final class WebModule {
 
         LivingEntity nearest = null;
 
-        double bestDistance = RANGE * RANGE;
+        double bestDistance =
+            TARGET_RANGE * TARGET_RANGE;
 
-        Vec3 eye = mc.player.getEyePosition();
+        Vec3 eye =
+            mc.player.getEyePosition();
 
         Vec3 forward =
             mc.player.getViewVector(1.0F);
 
-        var entities = mc.level.getEntitiesOfClass(
+        var entities =
+            mc.level.getEntitiesOfClass(
 
-            LivingEntity.class,
+                LivingEntity.class,
 
-            mc.player.getBoundingBox().inflate(RANGE)
-        );
+                mc.player.getBoundingBox()
+                    .inflate(TARGET_RANGE)
+            );
 
         for (LivingEntity entity : entities) {
 
-            if (entity == mc.player
-                    || !entity.isAlive()
+            if (entity == mc.player) {
+
+                continue;
+            }
+
+            if (!entity.isAlive()
                     || entity.isSpectator()
                     || entity.isInvisibleTo(mc.player)) {
 
@@ -346,6 +593,7 @@ public final class WebModule {
             }
 
             if (!validTargetType(entity)) {
+
                 continue;
             }
 
@@ -353,20 +601,24 @@ public final class WebModule {
                 mc.player.distanceToSqr(entity);
 
             if (distance >= bestDistance) {
+
                 continue;
             }
 
             Vec3 center =
-                entity.getBoundingBox().getCenter();
+                entity.getBoundingBox()
+                    .getCenter();
 
             Vec3 direction =
                 center.subtract(eye).normalize();
 
             if (forward.dot(direction) < 0.65) {
+
                 continue;
             }
 
             if (!mc.player.hasLineOfSight(entity)) {
+
                 continue;
             }
 
@@ -396,76 +648,50 @@ public final class WebModule {
         };
     }
 
-    private static BlockPos predictPosition(
+    private static BlockPos findIntersectingWeb(
             Minecraft mc,
             LivingEntity target
     ) {
 
-        Vec3 position = target.position();
+        AABB box = target.getBoundingBox();
 
-        Vec3 velocity = movement.getOrDefault(
+        BlockPos minimum = BlockPos.containing(
 
-            target.getId(),
+            box.minX + 0.001,
 
-            Vec3.ZERO
+            box.minY + 0.001,
+
+            box.minZ + 0.001
         );
 
-        if (velocity.lengthSqr() < 0.0004) {
+        BlockPos maximum = BlockPos.containing(
 
-            return target.blockPosition();
-        }
+            box.maxX - 0.001,
 
-        Vec3 towardPlayer =
-            mc.player.position().subtract(position);
+            box.minY + 0.45,
 
-        towardPlayer = new Vec3(
-
-            towardPlayer.x,
-
-            0,
-
-            towardPlayer.z
-        ).normalize();
-
-        double directionalSpeed =
-            velocity.dot(towardPlayer);
-
-        double predictionTicks;
-
-        if (directionalSpeed > 0.04) {
-
-            // Approaching.
-            predictionTicks = 1.5;
-
-        } else if (directionalSpeed < -0.04) {
-
-            // Retreating.
-            predictionTicks = 2.0;
-
-        } else {
-
-            // Strafing.
-            predictionTicks = 1.7;
-        }
-
-        Vec3 offset =
-            velocity.scale(predictionTicks);
-
-        if (offset.lengthSqr()
-                > MAX_PREDICTION * MAX_PREDICTION) {
-
-            offset = offset.normalize()
-                .scale(MAX_PREDICTION);
-        }
-
-        return BlockPos.containing(
-
-            position.x + offset.x,
-
-            position.y,
-
-            position.z + offset.z
+            box.maxZ - 0.001
         );
+
+        for (BlockPos position :
+                BlockPos.betweenClosed(
+                    minimum,
+                    maximum
+                )) {
+
+            if (mc.level.getBlockState(position)
+                    .is(Blocks.COBWEB)) {
+
+                if (box.intersects(
+                        new AABB(position)
+                )) {
+
+                    return position.immutable();
+                }
+            }
+        }
+
+        return null;
     }
 
     private static BlockHitResult findPlacement(
@@ -479,7 +705,8 @@ public final class WebModule {
             return null;
         }
 
-        Vec3 eye = mc.player.getEyePosition();
+        Vec3 eye =
+            mc.player.getEyePosition();
 
         double reach =
             mc.player.blockInteractionRange();
@@ -519,21 +746,22 @@ public final class WebModule {
                 continue;
             }
 
-            BlockHitResult hit = mc.level.clip(
+            BlockHitResult hit =
+                mc.level.clip(
 
-                new ClipContext(
+                    new ClipContext(
 
-                    eye,
+                        eye,
 
-                    hitPosition,
+                        hitPosition,
 
-                    ClipContext.Block.OUTLINE,
+                        ClipContext.Block.OUTLINE,
 
-                    ClipContext.Fluid.NONE,
+                        ClipContext.Fluid.NONE,
 
-                    mc.player
-                )
-            );
+                        mc.player
+                    )
+                );
 
             if (hit.getType()
                     != HitResult.Type.BLOCK) {
@@ -541,7 +769,8 @@ public final class WebModule {
                 continue;
             }
 
-            if (!hit.getBlockPos().equals(support)) {
+            if (!hit.getBlockPos()
+                    .equals(support)) {
 
                 continue;
             }
@@ -557,6 +786,21 @@ public final class WebModule {
         return null;
     }
 
+    private static void clearPending() {
+
+        pendingTarget = null;
+
+        pendingWeb = null;
+
+        pendingBase = null;
+
+        pendingLevel = null;
+
+        pendingTicks = 0;
+
+        webObserved = false;
+    }
+
     private static void message(
             Minecraft mc,
             String text
@@ -567,6 +811,7 @@ public final class WebModule {
             mc.player.displayClientMessage(
 
                 Component.literal(
+
                     "WEB | " + text
                 ),
 
