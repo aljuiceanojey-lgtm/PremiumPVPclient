@@ -31,30 +31,36 @@ public final class AutoTrap {
     public static BlockMode blockMode = BlockMode.ANY;
 
     public static boolean botTrap = false;
-
     public static boolean blockESP = true;
-
     public static boolean buildRoof = true;
 
-    private static final int MAX_TICKS = 240;
+    private static final int MAX_TICKS = 160;
 
     private static final int PLACE_DELAY = 3;
+
+    private static final Direction[] SIDES = {
+
+        Direction.NORTH,
+        Direction.SOUTH,
+        Direction.WEST,
+        Direction.EAST
+    };
+
+    private static final Direction[] SUPPORTS = {
+
+        Direction.DOWN,
+        Direction.NORTH,
+        Direction.SOUTH,
+        Direction.WEST,
+        Direction.EAST,
+        Direction.UP
+    };
 
     private static final DustParticleOptions BLACK =
         new DustParticleOptions(0x080808, 0.75F);
 
     private static final DustParticleOptions WHITE =
-        new DustParticleOptions(0xFFFFFF, 0.65F);
-
-    private static final Direction[] DIRECTIONS = {
-
-        Direction.DOWN,
-        Direction.NORTH,
-        Direction.SOUTH,
-        Direction.EAST,
-        Direction.WEST,
-        Direction.UP
-    };
+        new DustParticleOptions(0xFFFFFF, 0.75F);
 
     private static final List<BlockPos> plan =
         new ArrayList<>();
@@ -63,35 +69,21 @@ public final class AutoTrap {
 
     private static BlockPos base;
 
+    private static BlockPos pending;
+
     private static Object activeLevel;
-
-    private static BlockPos pendingPlacement;
-
-    private static int pendingTicks;
 
     private static int age;
 
     private static int cooldown;
 
-    private static int orbitTicks;
+    private static int pendingAge;
+
+    private static int movementTicks;
 
     private static int orbitDirection = 1;
 
     private static boolean moving;
-
-    private static double centerX;
-
-    private static double centerZ;
-
-    private static int minX;
-    private static int maxX;
-
-    private static int minZ;
-    private static int maxZ;
-
-    private static int floorY;
-
-    private static int roofY;
 
     private static String status = "IDLE";
 
@@ -112,14 +104,14 @@ public final class AutoTrap {
         return blockMode.name();
     }
 
-    public static String getStatus() {
-
-        return status;
-    }
-
     public static boolean isActive() {
 
         return target != null;
+    }
+
+    public static String getStatus() {
+
+        return status;
     }
 
     public static void watch(
@@ -129,9 +121,10 @@ public final class AutoTrap {
             BlockPos webPosition
     ) {
 
-        if (!WebModule.autoTrap
-                || mc.level == null
-                || mc.player == null) {
+        if (!WebModule.enabled
+                || !WebModule.autoTrap
+                || mc.player == null
+                || mc.level == null) {
 
             return;
         }
@@ -156,136 +149,46 @@ public final class AutoTrap {
 
         activeLevel = mc.level;
 
-        age = 0;
-
-        cooldown = 0;
-
-        orbitTicks = 0;
-
-        createPlan(entity);
+        createCompactPlan();
 
         status = botTrap
-
-            ? "BOT BUILDING"
-
-            : "MANUAL TRAP";
+            ? "COMPACT BOT"
+            : "MANUAL";
 
         message(
             mc,
-            botTrap
-                ? "BOT Trap started. Shift to stop."
-                : "Aim at a marked position."
+            "Compact trap: "
+                + plan.size()
+                + " positions."
         );
     }
 
-    private static void createPlan(
-            LivingEntity entity
-    ) {
+    private static void createCompactPlan() {
 
         plan.clear();
 
-        AABB box = entity.getBoundingBox();
+        // FOUR LOWER WALLS ONLY.
+        for (Direction side : SIDES) {
 
-        minX = (int) Math.floor(box.minX + 0.001);
-
-        maxX = (int) Math.floor(box.maxX - 0.001);
-
-        minZ = (int) Math.floor(box.minZ + 0.001);
-
-        maxZ = (int) Math.floor(box.maxZ - 0.001);
-
-        floorY = base.getY();
-
-        roofY = Math.max(
-
-            floorY + 2,
-
-            (int) Math.ceil(box.maxY)
-        );
-
-        centerX = (minX + maxX + 1) / 2.0;
-
-        centerZ = (minZ + maxZ + 1) / 2.0;
-
-        // Avoid excessively large construction plans.
-        if (maxX - minX > 3
-
-                || maxZ - minZ > 3
-
-                || roofY - floorY > 4) {
-
-            return;
+            plan.add(
+                base.relative(side)
+            );
         }
 
-        for (int y = floorY; y < roofY; y++) {
+        // FOUR UPPER WALLS ONLY.
+        for (Direction side : SIDES) {
 
-            for (int x = minX - 1;
-                    x <= maxX + 1;
-                    x++) {
-
-                for (int z = minZ - 1;
-                        z <= maxZ + 1;
-                        z++) {
-
-                    boolean wall =
-
-                        x == minX - 1
-
-                        || x == maxX + 1
-
-                        || z == minZ - 1
-
-                        || z == maxZ + 1;
-
-                    if (wall) {
-
-                        plan.add(new BlockPos(x, y, z));
-                    }
-                }
-            }
+            plan.add(
+                base.relative(side).above()
+            );
         }
 
+        // ONE CENTER ROOF ONLY.
         if (buildRoof) {
 
-            // Roof above the enclosure perimeter.
-            for (int x = minX - 1;
-                    x <= maxX + 1;
-                    x++) {
-
-                for (int z = minZ - 1;
-                        z <= maxZ + 1;
-                        z++) {
-
-                    boolean edge =
-
-                        x == minX - 1
-
-                        || x == maxX + 1
-
-                        || z == minZ - 1
-
-                        || z == maxZ + 1;
-
-                    if (edge) {
-
-                        plan.add(
-                            new BlockPos(x, roofY, z)
-                        );
-                    }
-                }
-            }
-
-            // Interior roof blocks.
-            for (int x = minX; x <= maxX; x++) {
-
-                for (int z = minZ; z <= maxZ; z++) {
-
-                    plan.add(
-
-                        new BlockPos(x, roofY, z)
-                    );
-                }
-            }
+            plan.add(
+                base.above(2)
+            );
         }
     }
 
@@ -297,15 +200,10 @@ public final class AutoTrap {
         }
 
         if (!WebModule.enabled
-
                 || !WebModule.autoTrap
-
                 || mc.player == null
-
                 || mc.level == null
-
                 || mc.gameMode == null
-
                 || activeLevel != mc.level) {
 
             clear();
@@ -313,9 +211,10 @@ public final class AutoTrap {
             return;
         }
 
+        // Emergency stop.
         if (mc.options.keyShift.isDown()) {
 
-            message(mc, "Emergency stop.");
+            message(mc, "Stopped.");
 
             clear();
 
@@ -330,19 +229,8 @@ public final class AutoTrap {
         }
 
         if (!target.isAlive()
-
                 || target.isRemoved()
-
                 || !mc.player.isAlive()) {
-
-            clear();
-
-            return;
-        }
-
-        if (plan.isEmpty()) {
-
-            message(mc, "Unsupported target size.");
 
             clear();
 
@@ -355,7 +243,9 @@ public final class AutoTrap {
 
             message(
                 mc,
-                "Timeout. Remaining: " + remaining(mc)
+                "Stopped. "
+                    + remaining(mc)
+                    + " positions unavailable."
             );
 
             clear();
@@ -385,7 +275,7 @@ public final class AutoTrap {
 
         if (mc.player.distanceToSqr(target) > 64.0) {
 
-            message(mc, "Target too far away.");
+            message(mc, "Target too far.");
 
             clear();
 
@@ -397,25 +287,25 @@ public final class AutoTrap {
             cooldown--;
         }
 
-        if (pendingPlacement != null) {
+        if (pending != null) {
 
-            pendingTicks++;
+            pendingAge++;
 
-            if (isFilled(mc, pendingPlacement)) {
+            if (isFilled(mc, pending)) {
 
-                pendingPlacement = null;
+                pending = null;
 
-                pendingTicks = 0;
+                pendingAge = 0;
 
-            } else if (pendingTicks < 7) {
+            } else if (pendingAge < 7) {
 
                 return;
 
             } else {
 
-                pendingPlacement = null;
+                pending = null;
 
-                pendingTicks = 0;
+                pendingAge = 0;
             }
         }
 
@@ -423,17 +313,7 @@ public final class AutoTrap {
 
         if (gaps == 0) {
 
-            if (hasSolidFloor(mc)) {
-
-                message(mc, "Trap completed!");
-
-            } else {
-
-                message(
-                    mc,
-                    "Walls complete. Floor has gaps."
-                );
-            }
+            message(mc, "Compact trap completed!");
 
             clear();
 
@@ -443,6 +323,10 @@ public final class AutoTrap {
         BlockPos next = null;
 
         BlockHitResult nextHit = null;
+
+        double bestDistance = Double.MAX_VALUE;
+
+        int bestLayer = Integer.MAX_VALUE;
 
         for (BlockPos pos : plan) {
 
@@ -464,11 +348,29 @@ public final class AutoTrap {
                 continue;
             }
 
-            next = pos;
+            int layer =
+                pos.getY() - base.getY();
 
-            nextHit = hit;
+            double distance =
+                mc.player.getEyePosition()
+                    .distanceToSqr(
+                        hit.getLocation()
+                    );
 
-            break;
+            if (layer < bestLayer
+
+                    || (layer == bestLayer
+
+                    && distance < bestDistance)) {
+
+                bestLayer = layer;
+
+                bestDistance = distance;
+
+                next = pos;
+
+                nextHit = hit;
+            }
         }
 
         if (blockESP && age % 5 == 0) {
@@ -489,7 +391,7 @@ public final class AutoTrap {
 
         if (findHotbarBlock(mc) == -1) {
 
-            message(mc, "No suitable hotbar blocks.");
+            message(mc, "No building blocks.");
 
             clear();
 
@@ -500,7 +402,11 @@ public final class AutoTrap {
 
             releaseMovement(mc);
 
-            status = "BUILDING " + gaps;
+            int completed = plan.size() - gaps;
+
+            status = completed
+                + "/"
+                + plan.size();
 
             lookAt(mc, nextHit.getLocation());
 
@@ -513,20 +419,59 @@ public final class AutoTrap {
                 );
             }
 
-        } else {
+            return;
+        }
 
-            status = "REPOSITIONING";
+        // Avoid walking endlessly for a floating roof.
+        if (buildRoof
+                && gaps == 1
+                && !isFilled(mc, base.above(2))
+                && !hasSupport(mc, base.above(2))) {
 
-            if (!moveAround(mc)) {
+            message(
+                mc,
+                "Walls complete. Roof needs support."
+            );
 
-                message(
-                    mc,
-                    "No safe route. Gaps: " + gaps
-                );
+            clear();
 
-                clear();
+            return;
+        }
+
+        status = "REPOSITIONING";
+
+        if (!moveAround(mc)) {
+
+            message(
+                mc,
+                "No safe route."
+            );
+
+            clear();
+        }
+    }
+
+    private static boolean hasSupport(
+            Minecraft mc,
+            BlockPos pos
+    ) {
+
+        for (Direction direction : SUPPORTS) {
+
+            BlockPos neighbor =
+                pos.relative(direction);
+
+            var state =
+                mc.level.getBlockState(neighbor);
+
+            if (!state.isAir()
+                    && !state.canBeReplaced()) {
+
+                return true;
             }
         }
+
+        return false;
     }
 
     private static void manualPlacement(
@@ -539,20 +484,16 @@ public final class AutoTrap {
         }
 
         if (!(mc.hitResult
-
                 instanceof BlockHitResult hit)
-
                 || hit.getType()
-
                     != HitResult.Type.BLOCK) {
 
             return;
         }
 
         BlockPos destination =
-            hit.getBlockPos().relative(
-                hit.getDirection()
-            );
+            hit.getBlockPos()
+                .relative(hit.getDirection());
 
         if (!plan.contains(destination)) {
 
@@ -577,13 +518,19 @@ public final class AutoTrap {
             BlockHitResult hit
     ) {
 
+        // Never build outside the compact plan.
+        if (!plan.contains(destination)) {
+
+            return;
+        }
+
         int slot = findHotbarBlock(mc);
 
-        if (slot == -1) {
-
-            message(mc, "No suitable blocks.");
+        if (slot < 0) {
 
             cooldown = 15;
+
+            message(mc, "No suitable blocks.");
 
             return;
         }
@@ -598,7 +545,7 @@ public final class AutoTrap {
             return;
         }
 
-        int previousSlot =
+        int previous =
             mc.player.getInventory()
                 .getSelectedSlot();
 
@@ -607,14 +554,15 @@ public final class AutoTrap {
             mc.player.getInventory()
                 .setSelectedSlot(slot);
 
-            var result = mc.gameMode.useItemOn(
+            var result =
+                mc.gameMode.useItemOn(
 
-                mc.player,
+                    mc.player,
 
-                InteractionHand.MAIN_HAND,
+                    InteractionHand.MAIN_HAND,
 
-                hit
-            );
+                    hit
+                );
 
             if (result.consumesAction()) {
 
@@ -622,16 +570,15 @@ public final class AutoTrap {
                     InteractionHand.MAIN_HAND
                 );
 
-                pendingPlacement =
-                    destination.immutable();
+                pending = destination.immutable();
 
-                pendingTicks = 0;
+                pendingAge = 0;
             }
 
         } finally {
 
             mc.player.getInventory()
-                .setSelectedSlot(previousSlot);
+                .setSelectedSlot(previous);
         }
 
         cooldown = PLACE_DELAY;
@@ -649,7 +596,6 @@ public final class AutoTrap {
         }
 
         if (mc.player.isInWater()
-
                 || mc.player.isInLava()) {
 
             releaseMovement(mc);
@@ -657,12 +603,16 @@ public final class AutoTrap {
             return false;
         }
 
-        orbitTicks++;
+        movementTicks++;
 
-        if (orbitTicks % 35 == 0) {
+        if (movementTicks % 35 == 0) {
 
             orbitDirection *= -1;
         }
+
+        double centerX = base.getX() + 0.5;
+
+        double centerZ = base.getZ() + 0.5;
 
         double dx =
             mc.player.getX() - centerX;
@@ -677,8 +627,6 @@ public final class AutoTrap {
 
         if (distance < 0.1) {
 
-            releaseMovement(mc);
-
             return false;
         }
 
@@ -686,17 +634,7 @@ public final class AutoTrap {
 
         double radialZ = dz / distance;
 
-        double desiredRadius = Math.max(
-
-            3.0,
-
-            Math.max(
-
-                maxX - minX,
-
-                maxZ - minZ
-            ) * 0.5 + 2.8
-        );
+        double radius = 2.8;
 
         for (int attempt = 0; attempt < 2; attempt++) {
 
@@ -718,7 +656,7 @@ public final class AutoTrap {
 
                     0.8,
 
-                    desiredRadius - distance
+                    radius - distance
                 )
             );
 
@@ -732,7 +670,9 @@ public final class AutoTrap {
 
             double length = Math.sqrt(
 
-                moveX * moveX + moveZ * moveZ
+                moveX * moveX
+
+                + moveZ * moveZ
             );
 
             if (length < 0.001) {
@@ -765,7 +705,7 @@ public final class AutoTrap {
 
             mc.player.setYRot(yaw);
 
-            mc.player.setXRot(15.0F);
+            mc.player.setXRot(15F);
 
             mc.options.keyUp.setDown(true);
 
@@ -786,11 +726,9 @@ public final class AutoTrap {
     ) {
 
         double x = mc.player.getX()
-
             + moveX * 0.7;
 
         double z = mc.player.getZ()
-
             + moveZ * 0.7;
 
         BlockPos feet = BlockPos.containing(
@@ -816,7 +754,6 @@ public final class AutoTrap {
         }
 
         if (floor.is(Blocks.MAGMA_BLOCK)
-
                 || floor.is(Blocks.CACTUS)) {
 
             return false;
@@ -885,13 +822,12 @@ public final class AutoTrap {
             BlockPos destination
     ) {
 
-        Vec3 eye =
-            mc.player.getEyePosition();
+        Vec3 eye = mc.player.getEyePosition();
 
         double reach =
             mc.player.blockInteractionRange();
 
-        for (Direction direction : DIRECTIONS) {
+        for (Direction direction : SUPPORTS) {
 
             BlockPos support =
                 destination.relative(direction);
@@ -900,11 +836,7 @@ public final class AutoTrap {
                 mc.level.getBlockState(support);
 
             if (state.isAir()
-
                     || state.canBeReplaced()
-
-                    || state.is(Blocks.COBWEB)
-
                     || state.hasBlockEntity()) {
 
                 continue;
@@ -926,7 +858,6 @@ public final class AutoTrap {
             );
 
             if (eye.distanceToSqr(position)
-
                     > reach * reach) {
 
                 continue;
@@ -949,14 +880,12 @@ public final class AutoTrap {
             );
 
             if (hit.getType()
-
                     != HitResult.Type.BLOCK) {
 
                 continue;
             }
 
-            if (!hit.getBlockPos()
-                    .equals(support)) {
+            if (!hit.getBlockPos().equals(support)) {
 
                 continue;
             }
@@ -976,6 +905,11 @@ public final class AutoTrap {
             Minecraft mc,
             BlockPos pos
     ) {
+
+        if (!plan.contains(pos)) {
+
+            return false;
+        }
 
         if (!mc.level.getBlockState(pos)
                 .canBeReplaced()) {
@@ -1038,39 +972,11 @@ public final class AutoTrap {
         return count;
     }
 
-    private static boolean hasSolidFloor(
-            Minecraft mc
-    ) {
-
-        for (int x = minX; x <= maxX; x++) {
-
-            for (int z = minZ; z <= maxZ; z++) {
-
-                BlockPos floor =
-
-                    new BlockPos(
-
-                        x,
-
-                        floorY - 1,
-
-                        z
-                    );
-
-                if (!isFilled(mc, floor)) {
-
-                    return false;
-                }
-            }
-        }
-
-        return true;
-    }
-
     private static int findHotbarBlock(
             Minecraft mc
     ) {
 
+        // Prefer stone.
         for (int slot = 0; slot < 9; slot++) {
 
             ItemStack stack =
@@ -1102,7 +1008,6 @@ public final class AutoTrap {
             }
 
             if (!(stack.getItem()
-
                     instanceof BlockItem item)) {
 
                 continue;
@@ -1154,30 +1059,21 @@ public final class AutoTrap {
             BlockPos next
     ) {
 
-        int shown = 0;
-
         for (BlockPos pos : plan) {
-
-            if (shown >= 6) {
-
-                break;
-            }
 
             if (isFilled(mc, pos)) {
 
                 continue;
             }
 
-            boolean selected = pos.equals(next);
+            drawCube(
 
-            drawCube(mc, pos, selected);
+                mc,
 
-            shown++;
-        }
+                pos,
 
-        if (next != null) {
-
-            drawCube(mc, next, true);
+                pos.equals(next)
+            );
         }
     }
 
@@ -1238,9 +1134,7 @@ public final class AutoTrap {
 
         Minecraft mc = Minecraft.getInstance();
 
-        if (mc != null
-
-                && mc.options != null) {
+        if (mc != null && mc.options != null) {
 
             releaseMovement(mc);
         }
@@ -1253,15 +1147,15 @@ public final class AutoTrap {
 
         activeLevel = null;
 
-        pendingPlacement = null;
+        pending = null;
 
-        pendingTicks = 0;
+        pendingAge = 0;
 
         age = 0;
 
         cooldown = 0;
 
-        orbitTicks = 0;
+        movementTicks = 0;
 
         moving = false;
 
@@ -1279,7 +1173,7 @@ public final class AutoTrap {
 
                 Component.literal(
 
-                    "BOT TRAP | " + text
+                    "BOT | " + text
                 ),
 
                 true
