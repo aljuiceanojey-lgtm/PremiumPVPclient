@@ -6,54 +6,96 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.minecraft.client.KeyMapping;
 import org.lwjgl.glfw.GLFW;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
-public class MonochromeClient implements ClientModInitializer {
+public class MonochromeClient
+        implements ClientModInitializer {
+
+    public static final String MOD_ID =
+            "monochrome";
+
+    public static final String VERSION =
+            "2.1.0";
+
+    public static final Logger LOGGER =
+            LoggerFactory.getLogger(MOD_ID);
 
     public static KeyMapping menuKey;
+
     public static KeyMapping webKey;
 
     @Override
     public void onInitializeClient() {
 
-        menuKey = KeyBindingHelper.registerKeyBinding(
-            new KeyMapping(
-                "Open Monochrome",
-                InputConstants.Type.KEYSYM,
-                GLFW.GLFW_KEY_RIGHT_SHIFT,
-                KeyMapping.Category.MISC
-            )
-        );
+        menuKey =
+            KeyBindingHelper.registerKeyBinding(
 
-        webKey = KeyBindingHelper.registerKeyBinding(
-            new KeyMapping(
-                "Monochrome Web",
-                InputConstants.Type.KEYSYM,
-                GLFW.GLFW_KEY_F12,
-                KeyMapping.Category.MISC
-            )
-        );
+                new KeyMapping(
 
-        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+                    "Open Monochrome",
 
-            while (menuKey.consumeClick()) {
+                    InputConstants.Type.KEYSYM,
 
-                if (client.player != null
-                        && client.screen == null) {
+                    GLFW.GLFW_KEY_RIGHT_SHIFT,
 
-                    client.setScreen(new PremiumMenu());
+                    KeyMapping.Category.MISC
+                )
+            );
+
+        webKey =
+            KeyBindingHelper.registerKeyBinding(
+
+                new KeyMapping(
+
+                    "Monochrome Web",
+
+                    InputConstants.Type.KEYSYM,
+
+                    GLFW.GLFW_KEY_F12,
+
+                    KeyMapping.Category.MISC
+                )
+            );
+
+        ClientTickEvents.END_CLIENT_TICK.register(
+            client -> {
+
+                while (menuKey.consumeClick()) {
+
+                    if (client.player != null
+                            && client.screen == null) {
+
+                        client.setScreen(
+                            new PremiumMenu()
+                        );
+                    }
+                }
+
+                while (webKey.consumeClick()) {
+
+                    if (client.player != null
+                            && client.level != null
+                            && client.screen == null
+                            && WebModule.enabled) {
+
+                        WebModule.activate(client);
+                    }
                 }
             }
+        );
 
-            while (webKey.consumeClick()) {
+        LOGGER.info(
+            "Monochrome V{} initialized!",
+            VERSION
+        );
 
-                if (client.player != null
-                        && client.level != null
-                        && client.screen == null
-                        && WebModule.enabled) {
+        LOGGER.info(
+            "Right Shift: Open menu"
+        );
 
-                    WebModule.activate(client);
-                }
-            }
-        });
+        LOGGER.info(
+            "F12: Default WEB activation"
+        );
     }
-}
+        }
