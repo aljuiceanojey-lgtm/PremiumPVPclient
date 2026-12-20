@@ -1,26 +1,25 @@
 package com.monochrome;
 
 import com.mojang.blaze3d.platform.InputConstants;
+
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
-import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
-import net.fabricmc.fabric.api.client.screen.v1.Screens;
+
 import net.minecraft.client.KeyMapping;
-import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
+
 import org.lwjgl.glfw.GLFW;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-public class MonochromeClient
-        implements ClientModInitializer {
+public class MonochromeClient implements ClientModInitializer {
 
-    public static final String MOD_ID =
-        "monochrome";
+    public static final String MOD_ID = "monochrome";
 
-    public static final String VERSION =
-        "2.7.0";
+    public static final String VERSION = "2.7.1";
 
     public static final Logger LOGGER =
         LoggerFactory.getLogger(MOD_ID);
@@ -31,252 +30,257 @@ public class MonochromeClient
 
     public static KeyMapping triggerKey;
 
-    public static KeyMapping cameraKey;
+    private static int combatPauseTicks = 0;
 
-    private static int webPriorityTicks;
+    private static Object previousLevel;
 
     @Override
     public void onInitializeClient() {
 
-        registerKeybinds();
+        menuKey = KeyBindingHelper.registerKeyBinding(
+            new KeyMapping(
+                "Open Monochrome",
+                InputConstants.Type.KEYSYM,
+                GLFW.GLFW_KEY_RIGHT_SHIFT,
+                KeyMapping.Category.MISC
+            )
+        );
 
-        registerMenuButton();
+        webKey = KeyBindingHelper.registerKeyBinding(
+            new KeyMapping(
+                "Monochrome Web",
+                InputConstants.Type.KEYSYM,
+                GLFW.GLFW_KEY_F12,
+                KeyMapping.Category.MISC
+            )
+        );
 
-        registerClientTicks();
+        triggerKey = KeyBindingHelper.registerKeyBinding(
+            new KeyMapping(
+                "Monochrome TriggerBot",
+                InputConstants.Type.KEYSYM,
+                GLFW.GLFW_KEY_UNKNOWN,
+                KeyMapping.Category.MISC
+            )
+        );
+
+        ClientTickEvents.END_CLIENT_TICK.register(
+            MonochromeClient::onClientTick
+        );
 
         LOGGER.info(
-            "Monochrome V{} initialized!",
+            "Monochrome {} initialized - Visible Placement",
             VERSION
         );
     }
 
-    private void registerKeybinds() {
+    private static void onClientTick(Minecraft mc) {
 
-        menuKey =
-            KeyBindingHelper.registerKeyBinding(
+        if (mc.player == null || mc.level == null) {
 
-                new KeyMapping(
+            resetModules();
 
-                    "Open Monochrome",
+            previousLevel = null;
 
-                    InputConstants.Type.KEYSYM,
+            drainKeys();
 
-                    GLFW.GLFW_KEY_RIGHT_SHIFT,
-
-                    KeyMapping.Category.MISC
-                )
-            );
-
-        webKey =
-            KeyBindingHelper.registerKeyBinding(
-
-                new KeyMapping(
-
-                    "Monochrome Web",
-
-                    InputConstants.Type.KEYSYM,
-
-                    GLFW.GLFW_KEY_F12,
-
-                    KeyMapping.Category.MISC
-                )
-            );
-
-        triggerKey =
-            KeyBindingHelper.registerKeyBinding(
-
-                new KeyMapping(
-
-                    "Monochrome TriggerBot",
-
-                    InputConstants.Type.KEYSYM,
-
-                    GLFW.GLFW_KEY_UNKNOWN,
-
-                    KeyMapping.Category.MISC
-                )
-            );
-
-        cameraKey =
-            KeyBindingHelper.registerKeyBinding(
-
-                new KeyMapping(
-
-                    "Monochrome Camera Lock",
-
-                    InputConstants.Type.KEYSYM,
-
-                    GLFW.GLFW_KEY_UNKNOWN,
-
-                    KeyMapping.Category.MISC
-                )
-            );
-    }
-
-    private void registerMenuButton() {
-
-        ScreenEvents.AFTER_INIT.register(
-
-            (client, screen, scaledWidth, scaledHeight) -> {
-
-                if (!(screen instanceof PremiumMenu)) {
-
-                    return;
-                }
-
-                int panelX =
-                    (scaledWidth - 320) / 2;
-
-                int panelY =
-                    (scaledHeight - 228) / 2;
-
-                Button cameraButton =
-                    Button.builder(
-
-                        Component.literal(
-                            PlacementCamera.getDisplayName()
-                        ),
-
-                        button -> {
-
-                            PlacementCamera.toggle();
-
-                            button.setMessage(
-
-                                Component.literal(
-
-                                    PlacementCamera
-                                        .getDisplayName()
-                                )
-                            );
-                        }
-
-                    ).bounds(
-
-                        panelX + 8,
-
-                        panelY + 84,
-
-                        78,
-
-                        20
-
-                    ).build();
-
-                Screens.getButtons(screen)
-                    .add(cameraButton);
-            }
-        );
-    }
-
-    private void registerClientTicks() {
-
-        ClientTickEvents.END_CLIENT_TICK.register(
-
-            client -> {
-
-                while (menuKey.consumeClick()) {
-
-                    if (client.player != null
-
-                            && client.screen == null) {
-
-                        client.setScreen(
-
-                            new PremiumMenu()
-                        );
-                    }
-                }
-
-                while (cameraKey.consumeClick()) {
-
-                    if (client.player != null
-
-                            && client.screen == null) {
-
-                        PlacementCamera.toggle();
-
-                        client.player.displayClientMessage(
-
-                            Component.literal(
-
-                                PlacementCamera
-                                    .getDisplayName()
-                            ),
-
-                            true
-                        );
-                    }
-                }
-
-                while (triggerKey.consumeClick()) {
-
-                    if (client.player != null
-
-                            && client.screen == null) {
-
-                        TriggerBot.enabled =
-
-                            !TriggerBot.enabled;
-
-                        client.player.displayClientMessage(
-
-                            Component.literal(
-
-                                "TriggerBot: "
-
-                                    + (TriggerBot.enabled
-
-                                        ? "ON"
-
-                                        : "OFF")
-                            ),
-
-                            true
-                        );
-                    }
-                }
-
-                while (webKey.consumeClick()) {
-
-                    if (client.player != null
-
-                            && client.level != null
-
-                            && client.screen == null
-
-                            && WebModule.enabled) {
-
-                        WebModule.activate(client);
-
-                        webPriorityTicks = 14;
-                    }
-                }
-
-                WebModule.tick(client);
-
-                AutoTrap.tick(client);
-
-                PlacementCamera.tick(client);
-
-                if (webPriorityTicks > 0) {
-
-                    webPriorityTicks--;
-
-                } else {
-
-                    TriggerBot.tick(client);
-                }
-
-                if (client.player == null) {
-
-                    webPriorityTicks = 0;
-
-                    PlacementCamera.clear();
-
-                    AutoTrap.clear();
-                }
-            }
-        );
-    }
+            return;
         }
+
+        if (previousLevel != mc.level) {
+
+            resetModules();
+
+            previousLevel = mc.level;
+        }
+
+        while (menuKey.consumeClick()) {
+
+            if (mc.screen == null) {
+
+                WebModule.cancel();
+
+                PlacementCamera.clear();
+
+                mc.setScreen(new PremiumMenu());
+            }
+        }
+
+        if (mc.screen != null) {
+
+            WebModule.cancel();
+
+            PlacementCamera.clear();
+
+            drainCombatKeys();
+
+            return;
+        }
+
+        if (!mc.isWindowActive()) {
+
+            WebModule.cancel();
+
+            AutoTrap.clear();
+
+            PlacementCamera.clear();
+
+            drainCombatKeys();
+
+            return;
+        }
+
+        if (!mc.player.isAlive()
+            || mc.player.isSpectator()) {
+
+            resetModules();
+
+            drainCombatKeys();
+
+            return;
+        }
+
+        /*
+         * Emergency stop:
+         * Hold the normal sneak key.
+         */
+
+        if (mc.options.keyShift.isDown()) {
+
+            boolean wasActive =
+                WebModule.isBusy()
+                || AutoTrap.isActive()
+                || PlacementCamera.isRotating();
+
+            WebModule.cancel();
+
+            AutoTrap.clear();
+
+            PlacementCamera.clear();
+
+            combatPauseTicks = 4;
+
+            drainCombatKeys();
+
+            if (wasActive) {
+
+                mc.player.displayClientMessage(
+                    Component.literal(
+                        "Monochrome • Placement stopped"
+                    ),
+                    true
+                );
+            }
+
+            return;
+        }
+
+        while (triggerKey.consumeClick()) {
+
+            TriggerBot.enabled = !TriggerBot.enabled;
+
+            mc.player.displayClientMessage(
+                Component.literal(
+                    "TriggerBot • "
+                    + (TriggerBot.enabled
+                        ? "ON"
+                        : "OFF")
+                ),
+                true
+            );
+        }
+
+        while (webKey.consumeClick()) {
+
+            if (WebModule.enabled) {
+
+                WebModule.activate(mc);
+
+            } else {
+
+                mc.player.displayClientMessage(
+                    Component.literal(
+                        "WEB • Enable in COMBAT"
+                    ),
+                    true
+                );
+            }
+        }
+
+        /*
+         * Priority 1: WEB targeting and rotation.
+         */
+
+        boolean webWasBusy = WebModule.isBusy();
+
+        WebModule.tick(mc);
+
+        /*
+         * Priority 2: Compact trap construction.
+         */
+
+        boolean trapWasActive = AutoTrap.isActive();
+
+        AutoTrap.tick(mc);
+
+        /*
+         * Priority 3: TriggerBot.
+         *
+         * Do not attack while automatically
+         * rotating or placing blocks.
+         */
+
+        if (webWasBusy
+            || trapWasActive
+            || WebModule.isBusy()
+            || AutoTrap.isActive()
+            || PlacementCamera.isRotating()) {
+
+            combatPauseTicks = 3;
+
+            return;
+        }
+
+        if (combatPauseTicks > 0) {
+
+            combatPauseTicks--;
+
+            return;
+        }
+
+        TriggerBot.tick(mc);
+    }
+
+    private static void resetModules() {
+
+        WebModule.cancel();
+
+        AutoTrap.clear();
+
+        PlacementCamera.clear();
+
+        MovementPrediction.clear();
+
+        combatPauseTicks = 0;
+    }
+
+    private static void drainCombatKeys() {
+
+        while (webKey.consumeClick()) {
+            // Discard pending clicks.
+        }
+
+        while (triggerKey.consumeClick()) {
+            // Discard pending clicks.
+        }
+    }
+
+    private static void drainKeys() {
+
+        while (menuKey.consumeClick()) {
+            // Discard pending clicks.
+        }
+
+        drainCombatKeys();
+    }
+}
