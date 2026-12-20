@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "monochrome",
+  "version": "${version}",
+  "name": "Monochrome",
+  "description": "A premium monochrome client interface for Minecraft.",
+  "authors": [
+    "Monochrome"
+  ],
+  "license": "All-Rights-Reserved",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "com.monochrome.MonochromeClient"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.18.4",
+    "minecraft": "1.21.11",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}
