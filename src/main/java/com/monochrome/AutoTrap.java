@@ -4,13 +4,12 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.particles.DustParticleOptions;
-import net.minecraft.network.chat.Component;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.FallingBlock;
 import net.minecraft.world.phys.AABB;
@@ -25,62 +24,26 @@ import java.util.Map;
 
 public final class AutoTrap {
 
-    public enum BlockMode {
-
-        STONE,
-
-        ANY
-    }
-
-    public static BlockMode blockMode = BlockMode.ANY;
-
     public static boolean botTrap = false;
 
     public static boolean blockESP = true;
 
     public static boolean buildRoof = true;
 
-    private static final int MAX_TICKS = 100;
+    public enum BlockMode {
+        STONE,
+        ANY
+    }
 
-    private static final int RETRY_DELAY = 6;
+    public static BlockMode blockMode = BlockMode.ANY;
 
     private static final Direction[] SIDES = {
 
         Direction.NORTH,
-
         Direction.SOUTH,
-
-        Direction.WEST,
-
-        Direction.EAST
-    };
-
-    private static final Direction[] SUPPORTS = {
-
-        Direction.DOWN,
-
-        Direction.NORTH,
-
-        Direction.SOUTH,
-
-        Direction.WEST,
-
         Direction.EAST,
-
-        Direction.UP
+        Direction.WEST
     };
-
-    private static final DustParticleOptions BLACK =
-        new DustParticleOptions(
-            0x080808,
-            0.65F
-        );
-
-    private static final DustParticleOptions WHITE =
-        new DustParticleOptions(
-            0xFFFFFF,
-            0.70F
-        );
 
     private static final List<BlockPos> plan =
         new ArrayList<>();
@@ -90,70 +53,101 @@ public final class AutoTrap {
 
     private static LivingEntity target;
 
-    private static BlockPos base;
-
     private static Object activeLevel;
 
-    private static int age;
+    private static BlockPos base;
 
-    private static int blockedTicks;
+    private static BlockPos selected;
+
+    private static int activeTicks = 0;
+
+    private static int placementCooldown = 0;
 
     private static String status = "IDLE";
+
+    private static final int MAX_ACTIVE_TICKS = 140;
+
+    private static final int RETRY_DELAY = 8;
+
+    private static final DustParticleOptions BLACK =
+        new DustParticleOptions(0x080808, 0.65F);
+
+    private static final DustParticleOptions WHITE =
+        new DustParticleOptions(0xFFFFFF, 0.85F);
 
     private AutoTrap() {
     }
 
     public static boolean isActive() {
-
         return target != null;
     }
 
     public static String getStatus() {
-
         return status;
     }
 
     public static String getBlockModeName() {
-
         return blockMode.name();
     }
 
     public static void cycleBlockMode() {
 
-        blockMode = blockMode == BlockMode.ANY
+        blockMode = blockMode == BlockMode.STONE
+            ? BlockMode.ANY
+            : BlockMode.STONE;
+    }
 
-            ? BlockMode.STONE
+    public static void clear() {
 
-            : BlockMode.ANY;
+        target = null;
+
+        activeLevel = null;
+
+        base = null;
+
+        selected = null;
+
+        activeTicks = 0;
+
+        placementCooldown = 0;
+
+        plan.clear();
+
+        attempts.clear();
+
+        status = "IDLE";
+
+        PlacementCamera.clear();
     }
 
     public static void watch(
-            Minecraft mc,
-            LivingEntity entity,
-            BlockPos trapBase,
-            BlockPos webPosition
+        Minecraft mc,
+        LivingEntity entity,
+        BlockPos trapBase,
+        BlockPos webPosition
     ) {
 
         if (!WebModule.enabled
+            || !WebModule.autoTrap
+            || mc.player == null
+            || mc.level == null
+            || entity == null
+            || trapBase == null
+            || webPosition == null) {
+            return;
+        }
 
-                || !WebModule.autoTrap
-
-                || mc.player == null
-
-                || mc.level == null) {
-
+        if (!entity.isAlive() || entity.isRemoved()) {
             return;
         }
 
         if (!mc.level.getBlockState(trapBase)
-                .is(Blocks.COBWEB)) {
-
+            .is(Blocks.COBWEB)) {
             return;
         }
 
         if (!entity.getBoundingBox()
-                .intersects(new AABB(trapBase))) {
-
+            .intersects(new AABB(trapBase))) {
             return;
         }
 
@@ -161,69 +155,65 @@ public final class AutoTrap {
 
         target = entity;
 
-        base = trapBase.immutable();
-
         activeLevel = mc.level;
+
+        base = trapBase.immutable();
 
         createPlan();
 
         status = botTrap
-            ? "FAST BOT"
-            : "MANUAL";
-
-        message(
-            mc,
-            "Compact trap started."
-        );
+            ? "BOT READY"
+            : "MANUAL READY";
     }
 
     private static void createPlan() {
 
         plan.clear();
 
-        // Four lower walls.
-        for (Direction direction : SIDES) {
+        if (base == null) {
+            return;
+        }
+
+        for (Direction side : SIDES) {
 
             plan.add(
-                base.relative(direction)
+                base.relative(side).immutable()
             );
         }
 
-        // Four upper walls.
-        for (Direction direction : SIDES) {
+        for (Direction side : SIDES) {
 
             plan.add(
-                base.relative(direction).above()
+                base.relative(side)
+                    .above()
+                    .immutable()
             );
         }
 
-        // One center roof.
         if (buildRoof) {
 
             plan.add(
-                base.above(2)
+                base.above(2).immutable()
             );
         }
     }
 
     public static void tick(Minecraft mc) {
 
-        if (target == null) {
-
+        if (!isActive()) {
             return;
         }
 
         if (!WebModule.enabled
-
-                || !WebModule.autoTrap
-
-                || mc.player == null
-
-                || mc.level == null
-
-                || mc.gameMode == null
-
-                || activeLevel != mc.level) {
+            || !WebModule.autoTrap
+            || mc.player == null
+            || mc.level == null
+            || mc.gameMode == null
+            || activeLevel != mc.level
+            || !mc.player.isAlive()
+            || mc.player.isSpectator()
+            || target.isRemoved()
+            || !target.isAlive()) {
 
             clear();
 
@@ -232,35 +222,21 @@ public final class AutoTrap {
 
         if (mc.options.keyShift.isDown()) {
 
-            message(mc, "Stopped.");
-
             clear();
 
             return;
         }
 
         if (mc.screen != null
+            || !mc.isWindowActive()) {
 
-                || !mc.isWindowActive()) {
-
-            return;
-        }
-
-        if (!mc.player.isAlive()
-
-                || !target.isAlive()
-
-                || target.isRemoved()) {
-
-            clear();
+            PlacementCamera.clear();
 
             return;
         }
 
         if (!mc.level.getBlockState(base)
-                .is(Blocks.COBWEB)) {
-
-            message(mc, "Web removed.");
+            .is(Blocks.COBWEB)) {
 
             clear();
 
@@ -268,177 +244,297 @@ public final class AutoTrap {
         }
 
         if (!target.getBoundingBox()
-                .intersects(new AABB(base))) {
-
-            message(mc, "Target escaped.");
+            .intersects(new AABB(base))) {
 
             clear();
 
             return;
         }
 
-        age++;
+        if (WebModule.isBusy()) {
 
-        if (age > MAX_TICKS) {
+            status = "WAITING WEB";
 
-            message(
-                mc,
-                "Stopped. Remaining: "
-                    + remaining(mc)
-            );
+            return;
+        }
+
+        activeTicks++;
+
+        if (activeTicks > MAX_ACTIVE_TICKS) {
 
             clear();
 
             return;
         }
 
-        int gaps = remaining(mc);
+        if (placementCooldown > 0) {
+            placementCooldown--;
+        }
 
-        if (gaps == 0) {
+        int expectedSize = buildRoof ? 9 : 8;
 
-            message(mc, "Trap completed!");
+        if (plan.size() != expectedSize) {
+
+            createPlan();
+
+            selected = null;
+        }
+
+        int completed = countCompleted(mc);
+
+        if (completed >= plan.size()) {
 
             clear();
 
-            return;
-        }
-
-        status = (plan.size() - gaps)
-
-            + "/"
-
-            + plan.size();
-
-        BlockPos bestPosition = null;
-
-        BlockHitResult bestHit = null;
-
-        double bestScore = Double.MAX_VALUE;
-
-        for (BlockPos position : plan) {
-
-            if (isFilled(mc, position)) {
-
-                continue;
-            }
-
-            int lastAttempt =
-                attempts.getOrDefault(
-                    position,
-                    -100
-                );
-
-            if (age - lastAttempt < RETRY_DELAY) {
-
-                continue;
-            }
-
-            if (!canPlace(mc, position)) {
-
-                continue;
-            }
-
-            BlockHitResult hit =
-                findPlacement(mc, position);
-
-            if (hit == null) {
-
-                continue;
-            }
-
-            int layer =
-                position.getY() - base.getY();
-
-            double distance =
-                mc.player.getEyePosition()
-                    .distanceToSqr(
-                        hit.getLocation()
-                    );
-
-            double score =
-
-                layer * 25.0
-
-                + distance;
-
-            if (score < bestScore) {
-
-                bestScore = score;
-
-                bestPosition = position;
-
-                bestHit = hit;
-            }
-        }
-
-        if (blockESP && age % 5 == 0) {
-
-            drawIndicators(
-                mc,
-                bestPosition
-            );
-        }
-
-        if (!botTrap) {
-
-            status = "MANUAL";
-
-            manualPlacement(mc);
+            status = "COMPLETE";
 
             return;
         }
 
-        if (bestPosition == null
-                || bestHit == null) {
+        if (mc.player.isUsingItem()) {
 
-            blockedTicks++;
+            PlacementCamera.clear();
 
-            status = "MOVE CLOSER";
-
-            if (blockedTicks == 12) {
-
-                message(
-                    mc,
-                    "Move for a better placement angle."
-                );
-            }
+            status = "WAITING";
 
             return;
         }
 
-        blockedTicks = 0;
+        if (botTrap) {
 
-        int slot = findHotbarBlock(mc);
+            runAutomatic(mc, completed);
+
+        } else {
+
+            runManual(mc, completed);
+        }
+
+        if (blockESP && activeTicks % 5 == 0) {
+
+            drawESP(mc);
+        }
+    }
+
+    private static int countCompleted(Minecraft mc) {
+
+        int count = 0;
+
+        for (BlockPos pos : plan) {
+
+            if (isFilled(mc, pos)) {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    private static boolean isFilled(
+        Minecraft mc,
+        BlockPos pos
+    ) {
+
+        var state = mc.level.getBlockState(pos);
+
+        return state.isCollisionShapeFullBlock(
+            mc.level,
+            pos
+        );
+    }
+
+    private static void runAutomatic(
+        Minecraft mc,
+        int completed
+    ) {
+
+        int slot = findBuildingSlot(mc);
 
         if (slot == -1) {
 
-            message(mc, "No building blocks.");
+            selected = null;
 
-            clear();
+            PlacementCamera.clear();
+
+            status = "NO BLOCKS";
+
+            return;
+        }
+
+        if (placementCooldown > 0) {
+            return;
+        }
+
+        Candidate candidate = null;
+
+        /*
+         * Keep aiming at the current placement rather
+         * than switching candidates every tick.
+         */
+
+        if (selected != null
+            && plan.contains(selected)
+            && canPlaceAt(mc, selected)) {
+
+            BlockHitResult existingHit =
+                PlacementCamera.findPlacement(
+                    mc,
+                    selected,
+                    true
+                );
+
+            if (existingHit != null) {
+
+                candidate = new Candidate(
+                    selected,
+                    existingHit,
+                    0.0
+                );
+            }
+        }
+
+        if (candidate == null) {
+
+            candidate = choosePlacement(mc);
+        }
+
+        if (candidate == null) {
+
+            selected = null;
+
+            PlacementCamera.clear();
+
+            status = "MOVE / NEW ANGLE";
+
+            return;
+        }
+
+        selected = candidate.destination();
+
+        status = "AIMING "
+            + completed
+            + "/"
+            + plan.size();
+
+        BlockHitResult actualHit =
+            PlacementCamera.aim(
+                mc,
+                candidate.hit()
+            );
+
+        if (actualHit == null) {
+            return;
+        }
+
+        if (!PlacementCamera.matchesDestination(
+            actualHit,
+            selected
+        )) {
+            return;
+        }
+
+        if (!canPlaceAt(mc, selected)) {
+
+            selected = null;
+
+            PlacementCamera.clear();
 
             return;
         }
 
         place(
             mc,
-            bestPosition,
-            bestHit,
+            selected,
+            actualHit,
             slot
         );
+
+        selected = null;
+
+        PlacementCamera.clear();
     }
 
-    private static void manualPlacement(
-            Minecraft mc
+    private static Candidate choosePlacement(
+        Minecraft mc
     ) {
 
-        if (!(mc.hitResult
+        Candidate best = null;
 
-                instanceof BlockHitResult hit)
+        double bestScore = Double.MAX_VALUE;
 
-                || hit.getType()
+        Vec3 eye = mc.player.getEyePosition();
 
-                    != HitResult.Type.BLOCK) {
+        for (BlockPos pos : plan) {
 
+            if (!canPlaceAt(mc, pos)) {
+                continue;
+            }
+
+            BlockHitResult hit =
+                PlacementCamera.findPlacement(
+                    mc,
+                    pos,
+                    true
+                );
+
+            if (hit == null) {
+                continue;
+            }
+
+            int layer = pos.getY() - base.getY();
+
+            double rotation =
+                PlacementCamera.rotationCost(
+                    mc,
+                    hit.getLocation()
+                );
+
+            double distance =
+                eye.distanceToSqr(hit.getLocation());
+
+            /*
+             * Prefer lower layers, nearby positions
+             * and smaller camera movements.
+             */
+
+            double score =
+                layer * 30.0
+                + rotation * 0.30
+                + distance * 0.65;
+
+            if (score < bestScore) {
+
+                bestScore = score;
+
+                best = new Candidate(
+                    pos,
+                    hit,
+                    score
+                );
+            }
+        }
+
+        return best;
+    }
+
+    private static void runManual(
+        Minecraft mc,
+        int completed
+    ) {
+
+        PlacementCamera.clear();
+
+        selected = null;
+
+        status = "MANUAL "
+            + completed
+            + "/"
+            + plan.size();
+
+        if (!(mc.hitResult instanceof BlockHitResult hit)) {
+            return;
+        }
+
+        if (hit.getType() != HitResult.Type.BLOCK) {
             return;
         }
 
@@ -447,426 +543,329 @@ public final class AutoTrap {
                 .relative(hit.getDirection());
 
         if (!plan.contains(destination)) {
-
             return;
         }
 
-        if (!canPlace(mc, destination)) {
-
+        if (!canPlaceAt(mc, destination)) {
             return;
         }
 
-        int lastAttempt =
-            attempts.getOrDefault(
-                destination,
-                -100
-            );
+        selected = destination.immutable();
 
-        if (age - lastAttempt < RETRY_DELAY) {
-
+        if (placementCooldown > 0) {
             return;
         }
 
-        int slot = findHotbarBlock(mc);
+        int slot = findBuildingSlot(mc);
 
         if (slot == -1) {
 
+            status = "NO BLOCKS";
+
+            return;
+        }
+
+        BlockHitResult verified =
+            PlacementCamera.getCrosshairHit(
+                mc,
+                hit
+            );
+
+        if (verified == null) {
             return;
         }
 
         place(
             mc,
             destination,
-            hit,
+            verified,
             slot
         );
     }
 
-    private static void place(
-            Minecraft mc,
-            BlockPos destination,
-            BlockHitResult hit,
-            int slot
+    private static boolean canPlaceAt(
+        Minecraft mc,
+        BlockPos pos
     ) {
 
-        if (!plan.contains(destination)) {
+        if (!plan.contains(pos)) {
+            return false;
+        }
 
+        if (!mc.level.getBlockState(pos)
+            .canBeReplaced()) {
+            return false;
+        }
+
+        Integer previousAttempt = attempts.get(pos);
+
+        if (previousAttempt != null
+            && activeTicks - previousAttempt
+                < RETRY_DELAY) {
+            return false;
+        }
+
+        AABB box = new AABB(pos);
+
+        if (mc.player.getBoundingBox()
+            .intersects(box)) {
+            return false;
+        }
+
+        if (target.getBoundingBox()
+            .intersects(box)) {
+            return false;
+        }
+
+        for (LivingEntity entity :
+            mc.level.getEntitiesOfClass(
+                LivingEntity.class,
+                box
+            )) {
+
+            if (entity.isAlive()
+                && !entity.isSpectator()) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static void place(
+        Minecraft mc,
+        BlockPos destination,
+        BlockHitResult hit,
+        int slot
+    ) {
+
+        if (!PlacementCamera.canOperate(mc)) {
             return;
         }
 
         if (mc.player.isUsingItem()) {
-
             return;
         }
 
-        double reach =
-            mc.player.blockInteractionRange();
-
-        if (mc.player.getEyePosition()
-                .distanceToSqr(hit.getLocation())
-                > reach * reach) {
-
+        if (!canPlaceAt(mc, destination)) {
             return;
         }
 
-        int previous =
-            mc.player.getInventory()
-                .getSelectedSlot();
+        if (!PlacementCamera.matchesDestination(
+            hit,
+            destination
+        )) {
+            return;
+        }
+
+        BlockHitResult verified =
+            PlacementCamera.getCrosshairHit(
+                mc,
+                hit
+            );
+
+        if (verified == null) {
+            return;
+        }
+
+        if (mc.level.getBlockState(
+            verified.getBlockPos()
+        ).hasBlockEntity()) {
+            return;
+        }
+
+        if (slot < 0 || slot > 8) {
+            return;
+        }
+
+        ItemStack stack =
+            mc.player.getInventory().getItem(slot);
+
+        if (!isSuitableBlock(mc, stack)) {
+            return;
+        }
+
+        int previousSlot =
+            mc.player.getInventory().getSelectedSlot();
 
         attempts.put(
             destination.immutable(),
-            age
+            activeTicks
         );
 
         try {
 
-            mc.player.getInventory()
-                .setSelectedSlot(slot);
+            if (previousSlot != slot) {
 
-            var result =
-                mc.gameMode.useItemOn(
+                mc.player.getInventory()
+                    .setSelectedSlot(slot);
+            }
 
-                    mc.player,
-
-                    InteractionHand.MAIN_HAND,
-
-                    hit
-                );
+            var result = mc.gameMode.useItemOn(
+                mc.player,
+                InteractionHand.MAIN_HAND,
+                verified
+            );
 
             if (result.consumesAction()) {
 
                 mc.player.swing(
                     InteractionHand.MAIN_HAND
                 );
+
+                status = "PLACING";
             }
 
         } finally {
 
-            mc.player.getInventory()
-                .setSelectedSlot(previous);
+            if (previousSlot != slot) {
+
+                mc.player.getInventory()
+                    .setSelectedSlot(previousSlot);
+            }
         }
+
+        placementCooldown = 1;
     }
 
-    private static BlockHitResult findPlacement(
-            Minecraft mc,
-            BlockPos destination
-    ) {
-
-        Vec3 eye = mc.player.getEyePosition();
-
-        double reach =
-            mc.player.blockInteractionRange();
-
-        for (Direction direction : SUPPORTS) {
-
-            BlockPos support =
-                destination.relative(direction);
-
-            var state =
-                mc.level.getBlockState(support);
-
-            if (state.isAir()
-
-                    || state.canBeReplaced()
-
-                    || state.hasBlockEntity()) {
-
-                continue;
-            }
-
-            Direction face =
-                direction.getOpposite();
-
-            Vec3 center =
-                Vec3.atCenterOf(support);
-
-            Vec3 position = center.add(
-
-                face.getStepX() * 0.49,
-
-                face.getStepY() * 0.49,
-
-                face.getStepZ() * 0.49
-            );
-
-            if (eye.distanceToSqr(position)
-
-                    > reach * reach) {
-
-                continue;
-            }
-
-            BlockHitResult hit =
-                mc.level.clip(
-
-                    new ClipContext(
-
-                        eye,
-
-                        position,
-
-                        ClipContext.Block.OUTLINE,
-
-                        ClipContext.Fluid.NONE,
-
-                        mc.player
-                    )
-                );
-
-            if (hit.getType()
-
-                    != HitResult.Type.BLOCK) {
-
-                continue;
-            }
-
-            if (!hit.getBlockPos()
-                    .equals(support)) {
-
-                continue;
-            }
-
-            if (hit.getDirection() != face) {
-
-                continue;
-            }
-
-            return hit;
-        }
-
-        return null;
-    }
-
-    private static boolean canPlace(
-            Minecraft mc,
-            BlockPos position
-    ) {
-
-        if (!mc.level.getBlockState(position)
-                .canBeReplaced()) {
-
-            return false;
-        }
-
-        AABB box = new AABB(position);
-
-        if (mc.player.getBoundingBox()
-                .intersects(box)) {
-
-            return false;
-        }
-
-        if (target.getBoundingBox()
-                .intersects(box)) {
-
-            return false;
-        }
-
-        return mc.level.getEntitiesOfClass(
-
-            LivingEntity.class,
-
-            box
-
-        ).isEmpty();
-    }
-
-    private static boolean isFilled(
-            Minecraft mc,
-            BlockPos position
-    ) {
-
-        return mc.level.getBlockState(position)
-
-            .isCollisionShapeFullBlock(
-
-                mc.level,
-
-                position
-            );
-    }
-
-    private static int remaining(
-            Minecraft mc
-    ) {
-
-        int count = 0;
-
-        for (BlockPos position : plan) {
-
-            if (!isFilled(mc, position)) {
-
-                count++;
-            }
-        }
-
-        return count;
-    }
-
-    private static int findHotbarBlock(
-            Minecraft mc
-    ) {
+    private static int findBuildingSlot(Minecraft mc) {
 
         for (int slot = 0; slot < 9; slot++) {
 
             ItemStack stack =
-                mc.player.getInventory()
-                    .getItem(slot);
+                mc.player.getInventory().getItem(slot);
 
-            if (!stack.isEmpty()
-
-                    && stack.is(Items.STONE)) {
+            if (stack.is(Items.STONE)
+                && !stack.isEmpty()) {
 
                 return slot;
             }
         }
 
         if (blockMode == BlockMode.STONE) {
-
             return -1;
         }
 
         for (int slot = 0; slot < 9; slot++) {
 
             ItemStack stack =
-                mc.player.getInventory()
-                    .getItem(slot);
+                mc.player.getInventory().getItem(slot);
 
-            if (stack.isEmpty()) {
+            if (isSuitableBlock(mc, stack)) {
 
-                continue;
+                return slot;
             }
-
-            if (!(stack.getItem()
-                    instanceof BlockItem item)) {
-
-                continue;
-            }
-
-            var block = item.getBlock();
-
-            if (block instanceof FallingBlock) {
-
-                continue;
-            }
-
-            if (block == Blocks.TNT
-
-                    || block == Blocks.COBWEB
-
-                    || block == Blocks.CACTUS
-
-                    || block == Blocks.MAGMA_BLOCK) {
-
-                continue;
-            }
-
-            var state = block.defaultBlockState();
-
-            if (state.hasBlockEntity()) {
-
-                continue;
-            }
-
-            if (!state.isCollisionShapeFullBlock(
-
-                    mc.level,
-
-                    base
-            )) {
-
-                continue;
-            }
-
-            return slot;
         }
 
         return -1;
     }
 
-    private static void drawIndicators(
-            Minecraft mc,
-            BlockPos selected
+    private static boolean isSuitableBlock(
+        Minecraft mc,
+        ItemStack stack
     ) {
 
-        for (BlockPos position : plan) {
+        if (stack == null || stack.isEmpty()) {
+            return false;
+        }
 
-            if (isFilled(mc, position)) {
+        if (blockMode == BlockMode.STONE) {
+            return stack.is(Items.STONE);
+        }
 
+        if (!(stack.getItem() instanceof BlockItem item)) {
+            return false;
+        }
+
+        Block block = item.getBlock();
+
+        if (block instanceof FallingBlock) {
+            return false;
+        }
+
+        if (block == Blocks.TNT
+            || block == Blocks.COBWEB
+            || block == Blocks.CACTUS
+            || block == Blocks.MAGMA_BLOCK
+            || block == Blocks.SLIME_BLOCK
+            || block == Blocks.HONEY_BLOCK) {
+            return false;
+        }
+
+        var state = block.defaultBlockState();
+
+        if (state.hasBlockEntity()) {
+            return false;
+        }
+
+        return state.isCollisionShapeFullBlock(
+            mc.level,
+            base
+        );
+    }
+
+    private static void drawESP(Minecraft mc) {
+
+        for (BlockPos pos : plan) {
+
+            if (isFilled(mc, pos)) {
                 continue;
             }
 
-            boolean active =
-                position.equals(selected);
+            boolean highlighted =
+                selected != null
+                && selected.equals(pos);
 
-            var color = active ? WHITE : BLACK;
+            DustParticleOptions color =
+                highlighted ? WHITE : BLACK;
 
-            for (int a = 0; a <= 1; a++) {
+            double minX = pos.getX() + 0.06;
 
-                for (int b = 0; b <= 1; b++) {
+            double minY = pos.getY() + 0.06;
 
-                    for (int c = 0; c <= 1; c++) {
+            double minZ = pos.getZ() + 0.06;
 
-                        mc.level.addParticle(
+            double maxX = pos.getX() + 0.94;
 
-                            color,
+            double maxY = pos.getY() + 0.94;
 
-                            position.getX()
-                                + 0.05 + a * 0.90,
+            double maxZ = pos.getZ() + 0.94;
 
-                            position.getY()
-                                + 0.05 + b * 0.90,
+            particle(mc, color, minX, minY, minZ);
+            particle(mc, color, maxX, minY, minZ);
+            particle(mc, color, minX, minY, maxZ);
+            particle(mc, color, maxX, minY, maxZ);
 
-                            position.getZ()
-                                + 0.05 + c * 0.90,
-
-                            0,
-
-                            0,
-
-                            0
-                        );
-                    }
-                }
-            }
+            particle(mc, color, minX, maxY, minZ);
+            particle(mc, color, maxX, maxY, minZ);
+            particle(mc, color, minX, maxY, maxZ);
+            particle(mc, color, maxX, maxY, maxZ);
         }
     }
 
-    public static void clear() {
-
-        plan.clear();
-
-        attempts.clear();
-
-        target = null;
-
-        base = null;
-
-        activeLevel = null;
-
-        age = 0;
-
-        blockedTicks = 0;
-
-        status = "IDLE";
-    }
-
-    private static void message(
-            Minecraft mc,
-            String text
+    private static void particle(
+        Minecraft mc,
+        DustParticleOptions color,
+        double x,
+        double y,
+        double z
     ) {
 
-        if (mc.player != null) {
+        mc.level.addParticle(
+            color,
+            x,
+            y,
+            z,
+            0.0,
+            0.0,
+            0.0
+        );
+    }
 
-            mc.player.displayClientMessage(
-
-                Component.literal(
-
-                    "BOT | " + text
-                ),
-
-                true
-            );
-        }
+    private record Candidate(
+        BlockPos destination,
+        BlockHitResult hit,
+        double score
+    ) {
     }
 }
