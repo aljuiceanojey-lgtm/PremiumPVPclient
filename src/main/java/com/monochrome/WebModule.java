@@ -27,6 +27,8 @@ public final class WebModule {
 
     public static boolean autoTrap = false;
 
+    public static boolean autoSwap = true;
+
     public enum TargetMode {
 
         PLAYER,
@@ -37,7 +39,7 @@ public final class WebModule {
     }
 
     public static TargetMode targetMode =
-            TargetMode.PLAYER;
+        TargetMode.PLAYER;
 
     private static final double TARGET_RANGE = 4.5;
 
@@ -135,33 +137,37 @@ public final class WebModule {
 
         pendingTicks++;
 
-        boolean webPresent =
+        boolean present =
             mc.level.getBlockState(pendingWeb)
                 .is(Blocks.COBWEB);
 
-        if (webPresent) {
+        if (present) {
 
             webObserved = true;
 
-            AABB webBox = new AABB(pendingWeb);
-
-            boolean targetInside =
+            boolean inside =
                 pendingTarget.getBoundingBox()
-                    .intersects(webBox);
+                    .intersects(
+                        new AABB(pendingWeb)
+                    );
 
-            if (targetInside) {
+            if (inside) {
 
                 message(
 
                     mc,
 
                     "Caught: "
-                        + pendingTarget.getDisplayName()
+
+                        + pendingTarget
+                            .getDisplayName()
                             .getString()
                 );
 
                 if (autoTrap
-                        && mc.level.getBlockState(pendingBase)
+
+                        && mc.level
+                            .getBlockState(pendingBase)
                             .is(Blocks.COBWEB)) {
 
                     AutoTrap.watch(
@@ -210,33 +216,12 @@ public final class WebModule {
     public static void activate(Minecraft mc) {
 
         if (!enabled
+
                 || mc.player == null
+
                 || mc.level == null
+
                 || mc.gameMode == null) {
-
-            return;
-        }
-
-        InteractionHand hand;
-
-        if (mc.player.getMainHandItem()
-                .is(Items.COBWEB)) {
-
-            hand = InteractionHand.MAIN_HAND;
-
-        } else if (mc.player.getOffhandItem()
-                .is(Items.COBWEB)) {
-
-            hand = InteractionHand.OFF_HAND;
-
-        } else {
-
-            message(
-
-                mc,
-
-                "Hold a cobweb in either hand."
-            );
 
             return;
         }
@@ -250,19 +235,130 @@ public final class WebModule {
                 mc,
 
                 "No visible "
+
                     + getTargetName()
+
                     + " target."
             );
 
             return;
         }
 
+        int originalSlot =
+            mc.player.getInventory()
+                .getSelectedSlot();
+
+        InteractionHand hand;
+
+        int webSlot = -1;
+
+        // First preference: main hand.
+        if (mc.player.getMainHandItem()
+                .is(Items.COBWEB)) {
+
+            hand = InteractionHand.MAIN_HAND;
+
+        // Second preference: offhand.
+        } else if (mc.player.getOffhandItem()
+                .is(Items.COBWEB)) {
+
+            hand = InteractionHand.OFF_HAND;
+
+        // Third preference: auto swap from hotbar.
+        } else if (autoSwap) {
+
+            webSlot = findWebSlot(mc);
+
+            if (webSlot == -1) {
+
+                message(
+
+                    mc,
+
+                    "No cobweb in hotbar."
+                );
+
+                return;
+            }
+
+            hand = InteractionHand.MAIN_HAND;
+
+        } else {
+
+            message(
+
+                mc,
+
+                "Hold a cobweb."
+            );
+
+            return;
+        }
+
+        try {
+
+            if (webSlot != -1) {
+
+                mc.player.getInventory()
+                    .setSelectedSlot(webSlot);
+            }
+
+            performWebPlacement(
+
+                mc,
+
+                target,
+
+                hand
+            );
+
+        } finally {
+
+            // Always restore the selected hotbar slot.
+            if (webSlot != -1
+
+                    && mc.player != null) {
+
+                mc.player.getInventory()
+                    .setSelectedSlot(originalSlot);
+            }
+        }
+    }
+
+    private static int findWebSlot(
+            Minecraft mc
+    ) {
+
+        for (int slot = 0; slot < 9; slot++) {
+
+            var stack =
+                mc.player.getInventory()
+                    .getItem(slot);
+
+            if (!stack.isEmpty()
+
+                    && stack.is(Items.COBWEB)) {
+
+                return slot;
+            }
+        }
+
+        return -1;
+    }
+
+    private static void performWebPlacement(
+            Minecraft mc,
+            LivingEntity target,
+            InteractionHand hand
+    ) {
+
         BlockPos existingWeb =
             findIntersectingWeb(mc, target);
 
         if (existingWeb != null) {
 
-            BlockPos upper = existingWeb.above();
+            BlockPos upper =
+                existingWeb.above();
 
             if (mc.level.getBlockState(upper)
                     .is(Blocks.COBWEB)) {
@@ -300,7 +396,7 @@ public final class WebModule {
 
                     mc,
 
-                    "Upper web placement unavailable."
+                    "Upper web unavailable."
                 );
 
                 return;
@@ -330,7 +426,9 @@ public final class WebModule {
         for (BlockPos candidate : candidates) {
 
             if (!isValidDestination(
+
                     mc,
+
                     candidate
             )) {
 
@@ -360,7 +458,6 @@ public final class WebModule {
                 hand
             );
 
-            // One placement interaction per activation.
             return;
         }
 
@@ -394,18 +491,15 @@ public final class WebModule {
                         step
                     );
 
-                BlockPos position =
-                    BlockPos.containing(predicted);
+                candidates.add(
 
-                candidates.add(position);
+                    BlockPos.containing(predicted)
+                );
             }
         }
 
-        // Actual target position.
         candidates.add(target.blockPosition());
 
-        // Additional candidates when the target
-        // is standing across a block boundary.
         AABB box = target.getBoundingBox();
 
         double y = box.minY + 0.05;
@@ -482,16 +576,12 @@ public final class WebModule {
             return false;
         }
 
-        // Avoid placing a web inside yourself.
-        AABB destination = new AABB(position);
+        return !mc.player.getBoundingBox()
 
-        if (mc.player.getBoundingBox()
-                .intersects(destination)) {
+            .intersects(
 
-            return false;
-        }
-
-        return true;
+                new AABB(position)
+            );
     }
 
     private static void place(
@@ -503,14 +593,15 @@ public final class WebModule {
             InteractionHand hand
     ) {
 
-        var result = mc.gameMode.useItemOn(
+        var result =
+            mc.gameMode.useItemOn(
 
-            mc.player,
+                mc.player,
 
-            hand,
+                hand,
 
-            hit
-        );
+                hit
+            );
 
         if (!result.consumesAction()) {
 
@@ -528,9 +619,11 @@ public final class WebModule {
 
         pendingTarget = target;
 
-        pendingWeb = destination.immutable();
+        pendingWeb =
+            destination.immutable();
 
-        pendingBase = base.immutable();
+        pendingBase =
+            base.immutable();
 
         pendingLevel = mc.level;
 
@@ -540,9 +633,13 @@ public final class WebModule {
 
         String mode = prediction
 
-            ? MovementPrediction
-                .getMotionType(mc, target)
-                .name()
+            ? MovementPrediction.getMotionType(
+
+                mc,
+
+                target
+
+            ).name()
 
             : "DIRECT";
 
@@ -580,13 +677,12 @@ public final class WebModule {
 
         for (LivingEntity entity : entities) {
 
-            if (entity == mc.player) {
+            if (entity == mc.player
 
-                continue;
-            }
+                    || !entity.isAlive()
 
-            if (!entity.isAlive()
                     || entity.isSpectator()
+
                     || entity.isInvisibleTo(mc.player)) {
 
                 continue;
@@ -606,8 +702,7 @@ public final class WebModule {
             }
 
             Vec3 center =
-                entity.getBoundingBox()
-                    .getCenter();
+                entity.getBoundingBox().getCenter();
 
             Vec3 direction =
                 center.subtract(eye).normalize();
@@ -644,6 +739,7 @@ public final class WebModule {
 
             case BOTH ->
                 entity instanceof Player
+
                     || entity instanceof Mob;
         };
     }
@@ -655,39 +751,45 @@ public final class WebModule {
 
         AABB box = target.getBoundingBox();
 
-        BlockPos minimum = BlockPos.containing(
+        BlockPos minimum =
+            BlockPos.containing(
 
-            box.minX + 0.001,
+                box.minX + 0.001,
 
-            box.minY + 0.001,
+                box.minY + 0.001,
 
-            box.minZ + 0.001
-        );
+                box.minZ + 0.001
+            );
 
-        BlockPos maximum = BlockPos.containing(
+        BlockPos maximum =
+            BlockPos.containing(
 
-            box.maxX - 0.001,
+                box.maxX - 0.001,
 
-            box.minY + 0.45,
+                box.minY + 0.45,
 
-            box.maxZ - 0.001
-        );
+                box.maxZ - 0.001
+            );
 
         for (BlockPos position :
+
                 BlockPos.betweenClosed(
+
                     minimum,
+
                     maximum
                 )) {
 
             if (mc.level.getBlockState(position)
-                    .is(Blocks.COBWEB)) {
 
-                if (box.intersects(
+                    .is(Blocks.COBWEB)
+
+                    && box.intersects(
+
                         new AABB(position)
-                )) {
+                    )) {
 
-                    return position.immutable();
-                }
+                return position.immutable();
             }
         }
 
@@ -720,6 +822,7 @@ public final class WebModule {
                 mc.level.getBlockState(support);
 
             if (state.isAir()
+
                     || state.canBeReplaced()) {
 
                 continue;
@@ -741,6 +844,7 @@ public final class WebModule {
             );
 
             if (eye.distanceToSqr(hitPosition)
+
                     > reach * reach) {
 
                 continue;
@@ -764,6 +868,7 @@ public final class WebModule {
                 );
 
             if (hit.getType()
+
                     != HitResult.Type.BLOCK) {
 
                 continue;
