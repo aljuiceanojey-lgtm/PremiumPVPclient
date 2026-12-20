@@ -12,28 +12,31 @@ import org.lwjgl.glfw.GLFW;
 public class PremiumMenu extends Screen {
 
     private static final int W = 320;
+
     private static final int H = 228;
 
     private int x;
     private int y;
 
-    private boolean webSettings;
+    private int page = 0;
 
-    private boolean listening;
-
-    private int page;
-
-    private float toggleAnimation;
-
-    private float hoverAnimation;
+    private int listening = 0;
 
     private long openedAt;
 
-    private long previousFrame;
+    private long lastFrame;
+
+    private final float[] switches =
+        new float[2];
+
+    private final float[] hover =
+        new float[2];
 
     public PremiumMenu() {
 
-        super(Component.literal("Monochrome"));
+        super(
+            Component.literal("Monochrome")
+        );
     }
 
     @Override
@@ -45,16 +48,18 @@ public class PremiumMenu extends Screen {
 
         openedAt = System.nanoTime();
 
-        previousFrame = openedAt;
+        lastFrame = openedAt;
 
-        toggleAnimation = WebModule.enabled
-            ? 1F
-            : 0F;
+        switches[0] =
+            WebModule.enabled ? 1F : 0F;
+
+        switches[1] =
+            TriggerBot.enabled ? 1F : 0F;
     }
 
     @Override
     public void renderBackground(
-            GuiGraphics g,
+            GuiGraphics graphics,
             int mouseX,
             int mouseY,
             float delta
@@ -75,11 +80,11 @@ public class PremiumMenu extends Screen {
 
             0.1F,
 
-            (now - previousFrame)
+            (now - lastFrame)
                 / 1_000_000_000F
         );
 
-        previousFrame = now;
+        lastFrame = now;
 
         float progress = Math.min(
 
@@ -89,9 +94,9 @@ public class PremiumMenu extends Screen {
                 / 240_000_000F
         );
 
-        float ease = 1F
+        float ease =
 
-            - (float) Math.pow(
+            1F - (float) Math.pow(
                 1F - progress,
                 3
             );
@@ -101,34 +106,6 @@ public class PremiumMenu extends Screen {
         y = (height - H) / 2
 
             + (int) ((1F - ease) * 14);
-
-        boolean hovered = inside(
-
-            mx,
-            my,
-
-            x + 107,
-            y + 67,
-
-            200,
-            49
-        );
-
-        float target = WebModule.enabled
-            ? 1F
-            : 0F;
-
-        toggleAnimation +=
-
-            (target - toggleAnimation)
-
-            * (1F - (float) Math.exp(-16F * dt));
-
-        hoverAnimation +=
-
-            ((hovered ? 1F : 0F) - hoverAnimation)
-
-            * (1F - (float) Math.exp(-14F * dt));
 
         LiquidBackground.render(
             g,
@@ -170,18 +147,23 @@ public class PremiumMenu extends Screen {
 
         sidebar(g);
 
-        if (webSettings) {
+        if (page == 0) {
 
-            settings(g, mx, my);
+            combat(g, mx, my, dt);
 
         } else {
 
-            combat(g);
+            settings(g, mx, my);
         }
 
         footer(g);
 
-        super.render(g, mx, my, delta);
+        super.render(
+            g,
+            mx,
+            my,
+            delta
+        );
     }
 
     private void header(
@@ -190,30 +172,23 @@ public class PremiumMenu extends Screen {
             int my
     ) {
 
-        g.drawString(
-            font,
+        text(
+            g,
             "M O N O C H R O M E",
-            x + 15,
-            y + 15,
+            15,
+            15,
             0xFFFFFFFF
         );
 
-        g.drawString(
-            font,
+        text(
+            g,
             "PREMIUM",
-            x + 241,
-            y + 15,
+            241,
+            15,
             0xFFAAAAAA
         );
 
-        if (inside(
-                mx,
-                my,
-                x + 294,
-                y + 8,
-                22,
-                22
-        )) {
+        if (inside(mx, my, 294, 8, 22, 22)) {
 
             rounded(
                 g,
@@ -226,11 +201,11 @@ public class PremiumMenu extends Screen {
             );
         }
 
-        g.drawString(
-            font,
+        text(
+            g,
             "X",
-            x + 301,
-            y + 15,
+            301,
+            15,
             0xFFFFFFFF
         );
 
@@ -279,106 +254,165 @@ public class PremiumMenu extends Screen {
             y + 54
         );
 
-        g.drawString(
-            font,
+        text(
+            g,
             "COMBAT",
-            x + 34,
-            y + 56,
+            34,
+            56,
             0xFFFFFFFF
+        );
+
+        int active = 0;
+
+        if (WebModule.enabled) {
+
+            active++;
+        }
+
+        if (TriggerBot.enabled) {
+
+            active++;
+        }
+
+        text(
+            g,
+            "Active: " + active,
+            15,
+            181,
+            0xFF999999
         );
     }
 
     private void combat(
-            GuiGraphics g
+            GuiGraphics g,
+            int mx,
+            int my,
+            float dt
     ) {
 
-        g.drawString(
-            font,
+        text(
+            g,
             "COMBAT",
-            x + 108,
-            y + 49,
+            108,
+            49,
             0xFFFFFFFF
         );
+
+        card(
+            g,
+            0,
+            "WEB",
+            "Smart prediction",
+            65,
+            WebModule.enabled,
+            mx,
+            my,
+            dt
+        );
+
+        card(
+            g,
+            1,
+            "TRIGGERBOT",
+            "Crosshair attack",
+            121,
+            TriggerBot.enabled,
+            mx,
+            my,
+            dt
+        );
+
+        text(
+            g,
+            "LMB Toggle   RMB Settings",
+            109,
+            183,
+            0xFF999999
+        );
+    }
+
+    private void card(
+            GuiGraphics g,
+            int index,
+            String name,
+            String description,
+            int row,
+            boolean enabled,
+            int mx,
+            int my,
+            float dt
+    ) {
+
+        boolean hovered = inside(
+
+            mx,
+            my,
+
+            107,
+            row,
+
+            200,
+            48
+        );
+
+        float target = enabled ? 1F : 0F;
+
+        switches[index] +=
+
+            (target - switches[index])
+
+            * (1F - (float) Math.exp(-16F * dt));
+
+        hover[index] +=
+
+            ((hovered ? 1F : 0F) - hover[index])
+
+            * (1F - (float) Math.exp(-14F * dt));
 
         int alpha = (int) (
 
             20
 
-            + hoverAnimation * 20
+            + hover[index] * 23
 
-            + toggleAnimation * 22
+            + switches[index] * 22
         );
 
         rounded(
             g,
             x + 107,
-            y + 67,
+            y + row,
             200,
-            49,
+            48,
             7,
             (alpha << 24) | 0xFFFFFF
         );
 
-        g.drawString(
-            font,
-            "WEB",
-            x + 118,
-            y + 78,
+        text(
+            g,
+            name,
+            118,
+            row + 11,
             0xFFFFFFFF
         );
 
-        g.drawString(
-            font,
-            "Smart prediction",
-            x + 118,
-            y + 95,
+        text(
+            g,
+            description,
+            118,
+            row + 28,
             0xFFBBBBBB
         );
 
         drawSwitch(
+
             g,
+
             x + 268,
-            y + 83
-        );
 
-        g.drawString(
-            font,
-            "Target: " + WebModule.getTargetName(),
-            x + 109,
-            y + 126,
-            0xFFBBBBBB
-        );
+            y + row + 17,
 
-        g.drawString(
-            font,
-            "Auto Trap: " + onOff(WebModule.autoTrap),
-            x + 109,
-            y + 139,
-            0xFFBBBBBB
-        );
-
-        g.drawString(
-            font,
-            "BOT Trap: " + onOff(AutoTrap.botTrap),
-            x + 109,
-            y + 152,
-            0xFFBBBBBB
-        );
-
-        g.drawString(
-            font,
-            "Status: " + AutoTrap.getStatus(),
-            x + 109,
-            y + 165,
-            0xFFBBBBBB
-        );
-
-        g.drawString(
-            font,
-            "LMB Toggle   RMB Settings",
-            x + 109,
-            y + 183,
-            0xFF999999
+            switches[index]
         );
     }
 
@@ -388,25 +422,32 @@ public class PremiumMenu extends Screen {
             int my
     ) {
 
-        g.drawString(
-            font,
+        text(
+            g,
             "< BACK",
-            x + 107,
-            y + 48,
+            107,
+            48,
             0xFFCCCCCC
         );
 
-        g.drawString(
-            font,
-            page == 0
-                ? "WEB SETTINGS 1/2"
-                : "TRAP SETTINGS 2/2",
-            x + 190,
-            y + 48,
+        String title = switch (page) {
+
+            case 1 -> "WEB 1/2";
+
+            case 2 -> "TRAP 2/2";
+
+            default -> "TRIGGERBOT";
+        };
+
+        text(
+            g,
+            title,
+            296 - font.width(title),
+            48,
             0xFFFFFFFF
         );
 
-        if (page == 0) {
+        if (page == 1) {
 
             setting(
                 g,
@@ -417,18 +458,13 @@ public class PremiumMenu extends Screen {
                 my
             );
 
-            String key = listening
-
-                ? "Press key..."
-
-                : MonochromeClient.webKey
-                    .getTranslatedKeyMessage()
-                    .getString();
-
             setting(
                 g,
                 "Keybind",
-                key,
+                keyName(
+                    MonochromeClient.webKey,
+                    1
+                ),
                 1,
                 mx,
                 my
@@ -456,8 +492,8 @@ public class PremiumMenu extends Screen {
 
             setting(
                 g,
-                "Auto Trap",
-                onOff(WebModule.autoTrap),
+                "Auto Swap",
+                onOff(WebModule.autoSwap),
                 4,
                 mx,
                 my
@@ -472,13 +508,29 @@ public class PremiumMenu extends Screen {
                 my
             );
 
-        } else {
+            navigation(
+                g,
+                "TRAP SETTINGS >",
+                mx,
+                my
+            );
+
+        } else if (page == 2) {
+
+            setting(
+                g,
+                "Auto Trap",
+                onOff(WebModule.autoTrap),
+                0,
+                mx,
+                my
+            );
 
             setting(
                 g,
                 "BOT Trap",
                 onOff(AutoTrap.botTrap),
-                0,
+                1,
                 mx,
                 my
             );
@@ -487,7 +539,7 @@ public class PremiumMenu extends Screen {
                 g,
                 "Block ESP",
                 onOff(AutoTrap.blockESP),
-                1,
+                2,
                 mx,
                 my
             );
@@ -496,7 +548,7 @@ public class PremiumMenu extends Screen {
                 g,
                 "Trap Blocks",
                 AutoTrap.getBlockModeName(),
-                2,
+                3,
                 mx,
                 my
             );
@@ -505,15 +557,6 @@ public class PremiumMenu extends Screen {
                 g,
                 "Build Roof",
                 onOff(AutoTrap.buildRoof),
-                3,
-                mx,
-                my
-            );
-
-            setting(
-                g,
-                "Emergency Stop",
-                "SHIFT",
                 4,
                 mx,
                 my
@@ -527,36 +570,118 @@ public class PremiumMenu extends Screen {
                 mx,
                 my
             );
+
+            navigation(
+                g,
+                "< WEB SETTINGS",
+                mx,
+                my
+            );
+
+        } else if (page == 3) {
+
+            setting(
+                g,
+                "Enabled",
+                onOff(TriggerBot.enabled),
+                0,
+                mx,
+                my
+            );
+
+            setting(
+                g,
+                "Target",
+                TriggerBot.getTargetName(),
+                1,
+                mx,
+                my
+            );
+
+            setting(
+                g,
+                "Weapon Only",
+                onOff(TriggerBot.weaponOnly),
+                2,
+                mx,
+                my
+            );
+
+            setting(
+                g,
+                "Full Cooldown",
+                onOff(TriggerBot.fullCooldown),
+                3,
+                mx,
+                my
+            );
+
+            setting(
+                g,
+                "Ignore Invisible",
+                onOff(TriggerBot.ignoreInvisible),
+                4,
+                mx,
+                my
+            );
+
+            setting(
+                g,
+                "Ignore Teams",
+                onOff(TriggerBot.ignoreTeammates),
+                5,
+                mx,
+                my
+            );
+
+            setting(
+                g,
+                "Keybind",
+                keyName(
+                    MonochromeClient.triggerKey,
+                    2
+                ),
+                6,
+                mx,
+                my
+            );
         }
+    }
 
-        boolean hover = inside(
+    private void navigation(
+            GuiGraphics g,
+            String label,
+            int mx,
+            int my
+    ) {
 
-            mx,
-            my,
-
-            x + 107,
-            y + 182,
-
-            200,
-            18
-        );
+        boolean hovered =
+            inside(mx, my, 107, 182, 200, 18);
 
         g.drawCenteredString(
-
             font,
-
-            page == 0
-                ? "NEXT PAGE >"
-                : "< PREVIOUS PAGE",
-
+            label,
             x + 207,
-
             y + 187,
-
-            hover
+            hovered
                 ? 0xFFFFFFFF
                 : 0xFFAAAAAA
         );
+    }
+
+    private String keyName(
+            KeyMapping mapping,
+            int type
+    ) {
+
+        if (listening == type) {
+
+            return "Press key...";
+        }
+
+        return mapping
+            .getTranslatedKeyMessage()
+            .getString();
     }
 
     private void setting(
@@ -568,65 +693,62 @@ public class PremiumMenu extends Screen {
             int my
     ) {
 
-        int rowY = y + 62 + index * 20;
+        int row = 62 + index * 20;
 
-        boolean hover = inside(
+        boolean hovered = inside(
 
             mx,
+
             my,
 
-            x + 107,
-            rowY,
+            107,
+
+            row,
 
             200,
+
             18
         );
 
         rounded(
             g,
             x + 107,
-            rowY,
+            y + row,
             200,
             18,
             4,
-            hover
+            hovered
                 ? 0x35FFFFFF
                 : 0x19FFFFFF
         );
 
-        g.drawString(
-            font,
+        text(
+            g,
             label,
-            x + 115,
-            rowY + 5,
+            115,
+            row + 5,
             0xFFDDDDDD
         );
 
-        g.drawString(
-            font,
+        text(
+            g,
             value,
-            x + 296 - font.width(value),
-            rowY + 5,
+            296 - font.width(value),
+            row + 5,
             0xFFFFFFFF
         );
-    }
-
-    private String onOff(
-            boolean value
-    ) {
-
-        return value ? "ON" : "OFF";
     }
 
     private void drawSwitch(
             GuiGraphics g,
             int sx,
-            int sy
+            int sy,
+            float animation
     ) {
 
         int alpha = (int) (
 
-            70 + toggleAnimation * 150
+            70 + animation * 150
         );
 
         rounded(
@@ -640,12 +762,10 @@ public class PremiumMenu extends Screen {
         );
 
         int offset =
-            (int) (toggleAnimation * 14);
+            (int) (animation * 14);
 
-        int shade = (int) (
-
-            255 - toggleAnimation * 235
-        );
+        int shade =
+            (int) (255 - animation * 235);
 
         int color =
 
@@ -738,153 +858,127 @@ public class PremiumMenu extends Screen {
 
         int button = event.button();
 
-        if (button == 0 && inside(
+        if (button == 0
 
-                mx,
-                my,
-
-                x + 294,
-                y + 8,
-
-                22,
-                22
-        )) {
+                && inside(mx, my, 294, 8, 22, 22)) {
 
             onClose();
 
             return true;
         }
 
-        if (button == 0 && inside(
+        if (button == 0
 
-                mx,
-                my,
-
-                x + 8,
-                y + 47,
-
-                78,
-                27
-        )) {
-
-            webSettings = false;
-
-            listening = false;
+                && inside(mx, my, 8, 47, 78, 27)) {
 
             page = 0;
+
+            listening = 0;
 
             return true;
         }
 
-        if (!webSettings) {
+        if (page == 0) {
 
-            if (inside(
-
-                    mx,
-                    my,
-
-                    x + 107,
-                    y + 67,
-
-                    200,
-                    49
-            )) {
+            if (inside(mx, my, 107, 65, 200, 48)) {
 
                 if (button == 0) {
 
-                    WebModule.enabled =
-                        !WebModule.enabled;
+                    toggleWeb();
 
-                    if (!WebModule.enabled) {
+                } else if (button == 1) {
 
-                        AutoTrap.clear();
-                    }
-
-                    return true;
+                    page = 1;
                 }
 
-                if (button == 1) {
+                return true;
+            }
 
-                    webSettings = true;
+            if (inside(mx, my, 107, 121, 200, 48)) {
 
-                    page = 0;
+                if (button == 0) {
 
-                    listening = false;
+                    TriggerBot.enabled =
+                        !TriggerBot.enabled;
 
-                    return true;
+                } else if (button == 1) {
+
+                    page = 3;
                 }
+
+                return true;
             }
 
         } else if (button == 0) {
 
-            if (inside(
+            if (inside(mx, my, 107, 43, 65, 18)) {
 
-                    mx,
-                    my,
+                page = page == 2 ? 1 : 0;
 
-                    x + 107,
-                    y + 43,
-
-                    65,
-                    18
-            )) {
-
-                webSettings = false;
-
-                listening = false;
-
-                page = 0;
+                listening = 0;
 
                 return true;
             }
 
-            if (inside(
+            if (page != 3
 
-                    mx,
-                    my,
+                    && inside(
+                        mx,
+                        my,
+                        107,
+                        182,
+                        200,
+                        18
+                    )) {
 
-                    x + 107,
-                    y + 182,
+                page = page == 1 ? 2 : 1;
 
-                    200,
-                    18
-            )) {
-
-                page = page == 0 ? 1 : 0;
-
-                listening = false;
+                listening = 0;
 
                 return true;
             }
 
-            for (int index = 0; index < 6; index++) {
+            int rows = page == 3 ? 7 : 6;
 
-                int rowY = y + 62 + index * 20;
+            for (int index = 0;
+
+                    index < rows;
+
+                    index++) {
+
+                int row = 62 + index * 20;
 
                 if (!inside(
 
                         mx,
+
                         my,
 
-                        x + 107,
-                        rowY,
+                        107,
+
+                        row,
 
                         200,
+
                         18
                 )) {
 
                     continue;
                 }
 
-                listening = false;
+                listening = 0;
 
-                if (page == 0) {
+                if (page == 1) {
 
-                    handleWebSetting(index);
+                    webSetting(index);
+
+                } else if (page == 2) {
+
+                    trapSetting(index);
 
                 } else {
 
-                    handleTrapSetting(index);
+                    triggerSetting(index);
                 }
 
                 return true;
@@ -897,31 +991,31 @@ public class PremiumMenu extends Screen {
         );
     }
 
-    private void handleWebSetting(
-            int index
-    ) {
+    private void webSetting(int index) {
 
         switch (index) {
 
-            case 0 -> {
+            case 0 -> toggleWeb();
 
-                WebModule.enabled =
-                    !WebModule.enabled;
-
-                if (!WebModule.enabled) {
-
-                    AutoTrap.clear();
-                }
-            }
-
-            case 1 -> listening = true;
+            case 1 -> listening = 1;
 
             case 2 -> WebModule.prediction =
                 !WebModule.prediction;
 
             case 3 -> WebModule.cycleTarget();
 
-            case 4 -> {
+            case 4 -> WebModule.autoSwap =
+                !WebModule.autoSwap;
+
+            case 5 -> toggleBot();
+        }
+    }
+
+    private void trapSetting(int index) {
+
+        switch (index) {
+
+            case 0 -> {
 
                 WebModule.autoTrap =
                     !WebModule.autoTrap;
@@ -934,24 +1028,14 @@ public class PremiumMenu extends Screen {
                 }
             }
 
-            case 5 -> toggleBot();
-        }
-    }
+            case 1 -> toggleBot();
 
-    private void handleTrapSetting(
-            int index
-    ) {
-
-        switch (index) {
-
-            case 0 -> toggleBot();
-
-            case 1 -> AutoTrap.blockESP =
+            case 2 -> AutoTrap.blockESP =
                 !AutoTrap.blockESP;
 
-            case 2 -> AutoTrap.cycleBlockMode();
+            case 3 -> AutoTrap.cycleBlockMode();
 
-            case 3 -> {
+            case 4 -> {
 
                 AutoTrap.buildRoof =
                     !AutoTrap.buildRoof;
@@ -959,11 +1043,43 @@ public class PremiumMenu extends Screen {
                 AutoTrap.clear();
             }
 
-            case 4 -> {
-                // Emergency stop is the sneak key.
-            }
-
             case 5 -> AutoTrap.clear();
+        }
+    }
+
+    private void triggerSetting(int index) {
+
+        switch (index) {
+
+            case 0 -> TriggerBot.enabled =
+                !TriggerBot.enabled;
+
+            case 1 -> TriggerBot.cycleTarget();
+
+            case 2 -> TriggerBot.weaponOnly =
+                !TriggerBot.weaponOnly;
+
+            case 3 -> TriggerBot.fullCooldown =
+                !TriggerBot.fullCooldown;
+
+            case 4 -> TriggerBot.ignoreInvisible =
+                !TriggerBot.ignoreInvisible;
+
+            case 5 -> TriggerBot.ignoreTeammates =
+                !TriggerBot.ignoreTeammates;
+
+            case 6 -> listening = 2;
+        }
+    }
+
+    private void toggleWeb() {
+
+        WebModule.enabled =
+            !WebModule.enabled;
+
+        if (!WebModule.enabled) {
+
+            AutoTrap.clear();
         }
     }
 
@@ -989,12 +1105,12 @@ public class PremiumMenu extends Screen {
             KeyEvent event
     ) {
 
-        if (listening) {
+        if (listening != 0) {
 
             if (event.key()
                     == GLFW.GLFW_KEY_ESCAPE) {
 
-                listening = false;
+                listening = 0;
 
                 return true;
             }
@@ -1002,39 +1118,109 @@ public class PremiumMenu extends Screen {
             if (event.key()
                     != GLFW.GLFW_KEY_UNKNOWN) {
 
-                MonochromeClient.webKey.setKey(
+                KeyMapping mapping =
 
-                    InputConstants.Type.KEYSYM
-                        .getOrCreate(event.key())
-                );
+                    listening == 1
+
+                        ? MonochromeClient.webKey
+
+                        : MonochromeClient.triggerKey;
+
+                int key = event.key();
+
+                if (key == GLFW.GLFW_KEY_BACKSPACE
+
+                        || key == GLFW.GLFW_KEY_DELETE) {
+
+                    mapping.setKey(
+                        InputConstants.UNKNOWN
+                    );
+
+                } else {
+
+                    mapping.setKey(
+
+                        InputConstants.Type.KEYSYM
+                            .getOrCreate(key)
+                    );
+                }
 
                 KeyMapping.resetMapping();
 
                 minecraft.options.save();
 
-                listening = false;
+                listening = 0;
             }
 
             return true;
         }
 
-        if (event.key()
-                == GLFW.GLFW_KEY_ESCAPE
-                && webSettings) {
+        if (event.key() == GLFW.GLFW_KEY_ESCAPE
 
-            if (page == 1) {
+                && page != 0) {
 
-                page = 0;
-
-            } else {
-
-                webSettings = false;
-            }
+            page = page == 2 ? 1 : 0;
 
             return true;
         }
 
         return super.keyPressed(event);
+    }
+
+    private void footer(
+            GuiGraphics g
+    ) {
+
+        g.fill(
+            x + 12,
+            y + 203,
+            x + W - 12,
+            y + 204,
+            0x30FFFFFF
+        );
+
+        text(
+            g,
+            "V2.6",
+            15,
+            211,
+            0xFFAAAAAA
+        );
+
+        text(
+            g,
+            "FABRIC 1.21.11",
+            228,
+            211,
+            0xFFAAAAAA
+        );
+    }
+
+    private void text(
+            GuiGraphics g,
+            String value,
+            int tx,
+            int ty,
+            int color
+    ) {
+
+        g.drawString(
+
+            font,
+
+            value,
+
+            x + tx,
+
+            y + ty,
+
+            color
+        );
+    }
+
+    private String onOff(boolean enabled) {
+
+        return enabled ? "ON" : "OFF";
     }
 
     private boolean inside(
@@ -1046,13 +1232,13 @@ public class PremiumMenu extends Screen {
             int rh
     ) {
 
-        return mx >= rx
+        return mx >= x + rx
 
-            && mx < rx + rw
+            && mx < x + rx + rw
 
-            && my >= ry
+            && my >= y + ry
 
-            && my < ry + rh;
+            && my < y + ry + rh;
     }
 
     private void rounded(
@@ -1091,7 +1277,9 @@ public class PremiumMenu extends Screen {
 
                 radius - Math.sqrt(
 
-                    radius * radius - dy * dy
+                    radius * radius
+
+                    - dy * dy
                 )
             );
 
@@ -1111,35 +1299,6 @@ public class PremiumMenu extends Screen {
                 color
             );
         }
-    }
-
-    private void footer(
-            GuiGraphics g
-    ) {
-
-        g.fill(
-            x + 12,
-            y + 203,
-            x + W - 12,
-            y + 204,
-            0x30FFFFFF
-        );
-
-        g.drawString(
-            font,
-            "V2.4",
-            x + 15,
-            y + 211,
-            0xFFAAAAAA
-        );
-
-        g.drawString(
-            font,
-            "FABRIC 1.21.11",
-            x + 228,
-            y + 211,
-            0xFFAAAAAA
-        );
     }
 
     @Override
