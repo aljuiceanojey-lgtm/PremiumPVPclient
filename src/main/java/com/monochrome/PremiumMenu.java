@@ -1,26 +1,28 @@
 package com.monochrome;
 
+import com.mojang.blaze3d.platform.InputConstants;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.gui.screens.options.OptionsScreen;
+import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
+import org.lwjgl.glfw.GLFW;
 
 public class PremiumMenu extends Screen {
 
-    private static final int MENU_WIDTH = 248;
-    private static final int MENU_HEIGHT = 210;
+    private static final int W = 320;
+    private static final int H = 204;
 
-    private static final int BUTTON_WIDTH = 206;
-    private static final int BUTTON_HEIGHT = 28;
+    private int x;
+    private int y;
 
-    private final float[] hover = new float[3];
+    private boolean webSettings = false;
+    private boolean listening = false;
 
-    private int menuX;
-    private int menuY;
+    private float toggleAnimation = 0f;
 
-    private long openedAt;
-    private long lastFrame;
+    private long previousFrame = System.nanoTime();
 
     public PremiumMenu() {
         super(Component.literal("Monochrome"));
@@ -29,11 +31,11 @@ public class PremiumMenu extends Screen {
     @Override
     protected void init() {
 
-        openedAt = System.nanoTime();
-        lastFrame = openedAt;
+        x = (width - W) / 2;
+        y = (height - H) / 2;
 
-        menuX = (width - MENU_WIDTH) / 2;
-        menuY = (height - MENU_HEIGHT) / 2 + 20;
+        toggleAnimation =
+            WebModule.enabled ? 1f : 0f;
     }
 
     @Override
@@ -43,12 +45,11 @@ public class PremiumMenu extends Screen {
             int mouseY,
             float delta
     ) {
-        // Disable the default Minecraft menu background.
     }
 
     @Override
     public void render(
-            GuiGraphics graphics,
+            GuiGraphics g,
             int mouseX,
             int mouseY,
             float delta
@@ -56,253 +57,410 @@ public class PremiumMenu extends Screen {
 
         long now = System.nanoTime();
 
-        float frameTime = Math.min(
+        float dt = Math.min(
             0.1f,
-            (now - lastFrame) / 1_000_000_000f
+            (now - previousFrame) / 1_000_000_000f
         );
 
-        lastFrame = now;
+        previousFrame = now;
 
-        float progress = Math.min(
-            1f,
-            (now - openedAt) / 300_000_000f
+        float target = WebModule.enabled ? 1f : 0f;
+
+        toggleAnimation +=
+            (target - toggleAnimation)
+            * (1f - (float) Math.exp(-15f * dt));
+
+        LiquidBackground.render(g, width, height);
+
+        // Shadow
+        rounded(
+            g, x - 3, y + 3,
+            W + 6, H + 3,
+            10, 0x45000000
         );
 
-        float ease = 1f -
-            (float) Math.pow(1f - progress, 3);
-
-        menuX = (width - MENU_WIDTH) / 2;
-
-        menuY = (height - MENU_HEIGHT) / 2
-                + (int) ((1f - ease) * 20);
-
-        // Animated liquid background
-        LiquidBackground.render(
-            graphics,
-            width,
-            height
+        // Outer border
+        rounded(
+            g, x, y,
+            W, H,
+            10, 0x50FFFFFF
         );
 
-        // Soft menu shadow
-        for (int i = 7; i >= 1; i--) {
-
-            roundedRect(
-                graphics,
-                menuX - i,
-                menuY - i + 3,
-                MENU_WIDTH + i * 2,
-                MENU_HEIGHT + i * 2,
-                13 + i,
-                0x07000000
-            );
-        }
-
-        // Transparent glass panel
-        roundedRect(
-            graphics,
-            menuX,
-            menuY,
-            MENU_WIDTH,
-            MENU_HEIGHT,
-            13,
-            0xAD080808
+        // Transparent panel
+        rounded(
+            g, x + 1, y + 1,
+            W - 2, H - 2,
+            9, 0xDD090909
         );
 
-        // Glass border
-        roundedOutline(
-            graphics,
-            menuX,
-            menuY,
-            MENU_WIDTH,
-            MENU_HEIGHT,
-            13,
-            0x50FFFFFF
-        );
-
-        // Title
-        graphics.drawCenteredString(
+        // Header
+        g.drawString(
             font,
             "M O N O C H R O M E",
-            width / 2,
-            menuY + 19,
+            x + 15,
+            y + 15,
             0xFFFFFFFF
         );
 
-        // Subtitle
-        graphics.drawCenteredString(
+        g.drawString(
             font,
-            "P R E M I U M",
-            width / 2,
-            menuY + 34,
+            "PREMIUM",
+            x + 241,
+            y + 15,
             0xFFAAAAAA
         );
 
-        // Top separator
-        graphics.fill(
-            menuX + 75,
-            menuY + 49,
-            menuX + MENU_WIDTH - 75,
-            menuY + 50,
-            0x50FFFFFF
+        g.drawString(
+            font,
+            "X",
+            x + 301,
+            y + 15,
+            0xFFFFFFFF
         );
 
-        // Buttons
-        drawButton(
-            graphics,
-            0,
-            "Resume Game",
-            menuY + 62,
-            mouseX,
-            mouseY,
-            frameTime
-        );
-
-        drawButton(
-            graphics,
-            1,
-            "Settings",
-            menuY + 97,
-            mouseX,
-            mouseY,
-            frameTime
-        );
-
-        drawButton(
-            graphics,
-            2,
-            "Liquid Animation: "
-                + (LiquidBackground.isAnimated()
-                    ? "ON"
-                    : "OFF"),
-            menuY + 132,
-            mouseX,
-            mouseY,
-            frameTime
-        );
-
-        // Footer separator
-        graphics.fill(
-            menuX + 22,
-            menuY + 174,
-            menuX + MENU_WIDTH - 22,
-            menuY + 175,
+        g.fill(
+            x + 12,
+            y + 34,
+            x + W - 12,
+            y + 35,
             0x35FFFFFF
         );
 
-        graphics.drawCenteredString(
+        // Sidebar divider
+        g.fill(
+            x + 94,
+            y + 44,
+            x + 95,
+            y + 173,
+            0x25FFFFFF
+        );
+
+        // Combat category
+        rounded(
+            g,
+            x + 8,
+            y + 47,
+            78,
+            27,
+            5,
+            0x25FFFFFF
+        );
+
+        drawCombatLogo(
+            g,
+            x + 14,
+            y + 54
+        );
+
+        g.drawString(
             font,
-            "FABRIC   /   1.21.11",
-            width / 2,
-            menuY + 187,
+            "COMBAT",
+            x + 34,
+            y + 56,
+            0xFFFFFFFF
+        );
+
+        if (webSettings) {
+
+            drawWebSettings(g);
+
+        } else {
+
+            drawCombat(g, mouseX, mouseY);
+        }
+
+        // Footer
+        g.fill(
+            x + 12,
+            y + 179,
+            x + W - 12,
+            y + 180,
+            0x30FFFFFF
+        );
+
+        g.drawString(
+            font,
+            "V2.0",
+            x + 15,
+            y + 187,
             0xFFAAAAAA
         );
 
-        // Bottom screen hint
-        if (height > MENU_HEIGHT + 48) {
+        g.drawString(
+            font,
+            "FABRIC 1.21.11",
+            x + 228,
+            y + 187,
+            0xFFAAAAAA
+        );
 
-            graphics.drawCenteredString(
-                font,
-                "ESC to close",
-                width / 2,
-                height - 16,
-                0xFFBBBBBB
+        super.render(g, mouseX, mouseY, delta);
+    }
+
+    private void drawCombat(
+            GuiGraphics g,
+            int mouseX,
+            int mouseY
+    ) {
+
+        g.drawString(
+            font,
+            "COMBAT",
+            x + 108,
+            y + 49,
+            0xFFFFFFFF
+        );
+
+        boolean hovered = inside(
+            mouseX, mouseY,
+            x + 107,
+            y + 67,
+            200, 49
+        );
+
+        int cardColor;
+
+        if (WebModule.enabled) {
+            cardColor = 0x35FFFFFF;
+
+        } else if (hovered) {
+            cardColor = 0x28FFFFFF;
+
+        } else {
+            cardColor = 0x15FFFFFF;
+        }
+
+        rounded(
+            g,
+            x + 107,
+            y + 67,
+            200,
+            49,
+            7,
+            cardColor
+        );
+
+        g.drawString(
+            font,
+            "WEB",
+            x + 118,
+            y + 78,
+            0xFFFFFFFF
+        );
+
+        g.drawString(
+            font,
+            "Predictive placement",
+            x + 118,
+            y + 95,
+            0xFFAAAAAA
+        );
+
+        drawSwitch(
+            g,
+            x + 268,
+            y + 83
+        );
+
+        g.drawString(
+            font,
+            "LMB  Toggle",
+            x + 109,
+            y + 133,
+            0xFFAAAAAA
+        );
+
+        g.drawString(
+            font,
+            "RMB  Settings",
+            x + 109,
+            y + 148,
+            0xFFAAAAAA
+        );
+    }
+
+    private void drawWebSettings(
+            GuiGraphics g
+    ) {
+
+        g.drawString(
+            font,
+            "< BACK",
+            x + 107,
+            y + 48,
+            0xFFBBBBBB
+        );
+
+        g.drawString(
+            font,
+            "WEB SETTINGS",
+            x + 206,
+            y + 48,
+            0xFFFFFFFF
+        );
+
+        drawSetting(
+            g,
+            "Enabled",
+            WebModule.enabled ? "ON" : "OFF",
+            y + 65
+        );
+
+        String keyName = listening
+            ? "Press key"
+            : MonochromeClient.webKey
+                .getTranslatedKeyMessage()
+                .getString();
+
+        drawSetting(
+            g,
+            "Keybind",
+            keyName,
+            y + 91
+        );
+
+        drawSetting(
+            g,
+            "Prediction",
+            WebModule.prediction ? "ON" : "OFF",
+            y + 117
+        );
+
+        drawSetting(
+            g,
+            "Visible only",
+            "ON",
+            y + 143
+        );
+    }
+
+    private void drawSetting(
+            GuiGraphics g,
+            String label,
+            String value,
+            int rowY
+    ) {
+
+        rounded(
+            g,
+            x + 107,
+            rowY,
+            200,
+            22,
+            4,
+            0x19FFFFFF
+        );
+
+        g.drawString(
+            font,
+            label,
+            x + 115,
+            rowY + 7,
+            0xFFDDDDDD
+        );
+
+        g.drawString(
+            font,
+            value,
+            x + 296 - font.width(value),
+            rowY + 7,
+            0xFFFFFFFF
+        );
+    }
+
+    private void drawSwitch(
+            GuiGraphics g,
+            int sx,
+            int sy
+    ) {
+
+        rounded(
+            g,
+            sx,
+            sy,
+            28,
+            14,
+            7,
+            WebModule.enabled
+                ? 0xDDFFFFFF
+                : 0x55FFFFFF
+        );
+
+        int offset =
+            (int) (toggleAnimation * 14);
+
+        rounded(
+            g,
+            sx + 2 + offset,
+            sy + 2,
+            10,
+            10,
+            5,
+            WebModule.enabled
+                ? 0xFF111111
+                : 0xFFFFFFFF
+        );
+    }
+
+    private void drawCombatLogo(
+            GuiGraphics g,
+            int sx,
+            int sy
+    ) {
+
+        // Crossed sword blades
+        for (int i = 0; i < 10; i++) {
+
+            g.fill(
+                sx + i,
+                sy + i,
+                sx + i + 2,
+                sy + i + 2,
+                0xFFFFFFFF
+            );
+
+            g.fill(
+                sx + 10 - i,
+                sy + i,
+                sx + 12 - i,
+                sy + i + 2,
+                0xFFFFFFFF
             );
         }
 
-        super.render(graphics, mouseX, mouseY, delta);
-    }
-
-    private void drawButton(
-            GuiGraphics graphics,
-            int index,
-            String text,
-            int y,
-            int mouseX,
-            int mouseY,
-            float frameTime
-    ) {
-
-        int x = (width - BUTTON_WIDTH) / 2;
-
-        boolean hovered = isInside(
-            mouseX,
-            mouseY,
-            x,
-            y,
-            BUTTON_WIDTH,
-            BUTTON_HEIGHT
+        // Sword guards
+        g.fill(
+            sx,
+            sy + 8,
+            sx + 5,
+            sy + 10,
+            0xFFBBBBBB
         );
 
-        float target = hovered ? 1f : 0f;
-
-        hover[index] +=
-            (target - hover[index])
-            * (1f - (float) Math.exp(-15f * frameTime));
-
-        float animation = hover[index];
-
-        int alpha = (int) (17 + animation * 47);
-
-        int borderAlpha =
-            (int) (36 + animation * 145);
-
-        int expansion = (int) (animation * 3);
-
-        int background =
-            (alpha << 24) | 0xFFFFFF;
-
-        int border =
-            (borderAlpha << 24) | 0xFFFFFF;
-
-        roundedRect(
-            graphics,
-            x - expansion,
-            y,
-            BUTTON_WIDTH + expansion * 2,
-            BUTTON_HEIGHT,
-            7,
-            background
+        g.fill(
+            sx + 7,
+            sy + 8,
+            sx + 12,
+            sy + 10,
+            0xFFBBBBBB
         );
 
-        roundedOutline(
-            graphics,
-            x - expansion,
-            y,
-            BUTTON_WIDTH + expansion * 2,
-            BUTTON_HEIGHT,
-            7,
-            border
+        // Handles
+        g.fill(
+            sx,
+            sy + 10,
+            sx + 2,
+            sy + 13,
+            0xFF999999
         );
 
-        int shade = (int) (210 + animation * 45);
-
-        int textColor =
-            0xFF000000
-            | (shade << 16)
-            | (shade << 8)
-            | shade;
-
-        graphics.drawCenteredString(
-            font,
-            text,
-            width / 2,
-            y + (BUTTON_HEIGHT - font.lineHeight) / 2,
-            textColor
+        g.fill(
+            sx + 10,
+            sy + 10,
+            sx + 12,
+            sy + 13,
+            0xFF999999
         );
-    }
-
-    private boolean isInside(
-            double mouseX,
-            double mouseY,
-            int x,
-            int y,
-            int w,
-            int h
-    ) {
-        return mouseX >= x
-            && mouseX < x + w
-            && mouseY >= y
-            && mouseY < y + h;
     }
 
     @Override
@@ -311,169 +469,220 @@ public class PremiumMenu extends Screen {
             boolean doubleClick
     ) {
 
-        if (event.button() != 0) {
-            return super.mouseClicked(event, doubleClick);
-        }
+        double mx = event.x();
+        double my = event.y();
 
-        int x = (width - BUTTON_WIDTH) / 2;
+        int button = event.button();
 
-        // Resume
-        if (isInside(
-                event.x(),
-                event.y(),
-                x,
-                menuY + 62,
-                BUTTON_WIDTH,
-                BUTTON_HEIGHT
+        // Close button
+        if (inside(
+                mx, my,
+                x + 294, y + 8,
+                22, 22
         )) {
             onClose();
             return true;
         }
 
-        // Settings
-        if (isInside(
-                event.x(),
-                event.y(),
-                x,
-                menuY + 97,
-                BUTTON_WIDTH,
-                BUTTON_HEIGHT
+        // Combat tab
+        if (inside(
+                mx, my,
+                x + 8, y + 47,
+                78, 27
         )) {
-
-            minecraft.setScreen(
-                new OptionsScreen(
-                    this,
-                    minecraft.options
-                )
-            );
-
+            webSettings = false;
+            listening = false;
             return true;
         }
 
-        // Animation toggle
-        if (isInside(
-                event.x(),
-                event.y(),
-                x,
-                menuY + 132,
-                BUTTON_WIDTH,
-                BUTTON_HEIGHT
-        )) {
+        if (!webSettings) {
 
-            LiquidBackground.toggle();
-            return true;
+            if (inside(
+                    mx, my,
+                    x + 107, y + 67,
+                    200, 49
+            )) {
+
+                if (button == 0) {
+
+                    WebModule.enabled =
+                        !WebModule.enabled;
+
+                    return true;
+                }
+
+                if (button == 1) {
+
+                    webSettings = true;
+                    return true;
+                }
+            }
+
+        } else if (button == 0) {
+
+            // Back
+            if (inside(
+                    mx, my,
+                    x + 107, y + 43,
+                    65, 18
+            )) {
+                webSettings = false;
+                listening = false;
+                return true;
+            }
+
+            // Enabled
+            if (inside(
+                    mx, my,
+                    x + 107, y + 65,
+                    200, 22
+            )) {
+                WebModule.enabled =
+                    !WebModule.enabled;
+
+                return true;
+            }
+
+            // Keybind
+            if (inside(
+                    mx, my,
+                    x + 107, y + 91,
+                    200, 22
+            )) {
+                listening = true;
+                return true;
+            }
+
+            // Prediction
+            if (inside(
+                    mx, my,
+                    x + 107, y + 117,
+                    200, 22
+            )) {
+                WebModule.prediction =
+                    !WebModule.prediction;
+
+                return true;
+            }
         }
 
-        return super.mouseClicked(event, doubleClick);
+        return super.mouseClicked(
+            event,
+            doubleClick
+        );
     }
 
-    private void roundedRect(
-            GuiGraphics graphics,
-            int x,
-            int y,
-            int w,
-            int h,
+    @Override
+    public boolean keyPressed(KeyEvent event) {
+
+        if (listening) {
+
+            if (event.key() == GLFW.GLFW_KEY_ESCAPE) {
+
+                listening = false;
+                return true;
+            }
+
+            if (event.key() != GLFW.GLFW_KEY_UNKNOWN) {
+
+                MonochromeClient.webKey.setKey(
+                    InputConstants.Type.KEYSYM
+                        .getOrCreate(event.key())
+                );
+
+                KeyMapping.resetMapping();
+
+                minecraft.options.save();
+
+                listening = false;
+            }
+
+            return true;
+        }
+
+        if (event.key() == GLFW.GLFW_KEY_ESCAPE
+                && webSettings) {
+
+            webSettings = false;
+            return true;
+        }
+
+        return super.keyPressed(event);
+    }
+
+    private boolean inside(
+            double mx,
+            double my,
+            int rx,
+            int ry,
+            int rw,
+            int rh
+    ) {
+
+        return mx >= rx
+            && mx < rx + rw
+            && my >= ry
+            && my < ry + rh;
+    }
+
+    private void rounded(
+            GuiGraphics g,
+            int rx,
+            int ry,
+            int rw,
+            int rh,
             int radius,
             int color
     ) {
 
-        for (int row = 0; row < h; row++) {
+        radius = Math.min(
+            radius,
+            Math.min(rw, rh) / 2
+        );
 
-            int inset = getInset(row, h, radius);
+        // Single central rectangle
+        if (rh > radius * 2) {
 
-            graphics.fill(
-                x + inset,
-                y + row,
-                x + w - inset,
-                y + row + 1,
+            g.fill(
+                rx,
+                ry + radius,
+                rx + rw,
+                ry + rh - radius,
+                color
+            );
+        }
+
+        // Only calculate corner rows
+        for (int i = 0; i < radius; i++) {
+
+            double dy = radius - i - 0.5;
+
+            int inset = (int) Math.ceil(
+                radius - Math.sqrt(
+                    radius * radius - dy * dy
+                )
+            );
+
+            g.fill(
+                rx + inset,
+                ry + i,
+                rx + rw - inset,
+                ry + i + 1,
+                color
+            );
+
+            g.fill(
+                rx + inset,
+                ry + rh - i - 1,
+                rx + rw - inset,
+                ry + rh - i,
                 color
             );
         }
     }
 
-    private void roundedOutline(
-            GuiGraphics graphics,
-            int x,
-            int y,
-            int w,
-            int h,
-            int radius,
-            int color
-    ) {
-
-        for (int row = 0; row < h; row++) {
-
-            int inset = getInset(row, h, radius);
-
-            if (row == 0 || row == h - 1) {
-
-                graphics.fill(
-                    x + inset,
-                    y + row,
-                    x + w - inset,
-                    y + row + 1,
-                    color
-                );
-
-            } else {
-
-                int innerInset =
-                    1 + getInset(
-                        row - 1,
-                        h - 2,
-                        Math.max(0, radius - 1)
-                    );
-
-                graphics.fill(
-                    x + inset,
-                    y + row,
-                    x + innerInset,
-                    y + row + 1,
-                    color
-                );
-
-                graphics.fill(
-                    x + w - innerInset,
-                    y + row,
-                    x + w - inset,
-                    y + row + 1,
-                    color
-                );
-            }
-        }
-    }
-
-    private int getInset(
-            int row,
-            int height,
-            int radius
-    ) {
-
-        int distance = Math.min(
-            row,
-            height - 1 - row
-        );
-
-        if (distance >= radius) {
-            return 0;
-        }
-
-        double dy = radius - distance - 0.5;
-
-        return (int) Math.ceil(
-            radius - Math.sqrt(
-                radius * radius - dy * dy
-            )
-        );
-    }
-
     @Override
     public boolean isPauseScreen() {
         return false;
-    }
-
-    @Override
-    public boolean shouldCloseOnEsc() {
-        return true;
     }
 }
