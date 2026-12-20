@@ -15,11 +15,16 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.HashMap;
+import java.util.Map;
+
 public final class WebModule {
 
     public static boolean enabled = false;
 
     public static boolean prediction = true;
+
+    public static boolean autoTrap = false;
 
     public enum TargetMode {
 
@@ -33,22 +38,23 @@ public final class WebModule {
 
     private static final double RANGE = 4.5;
 
-    private static final double PREDICTION_TICKS =
-            1.5;
+    private static final double MAX_PREDICTION = 0.65;
 
-    private static final double MAX_PREDICTION =
-            0.45;
+    private static final Map<Integer, Vec3> positions =
+            new HashMap<>();
+
+    private static final Map<Integer, Vec3> movement =
+            new HashMap<>();
+
+    private static Object previousLevel;
 
     private static final Direction[] DIRECTIONS = {
 
         Direction.DOWN,
-
         Direction.NORTH,
         Direction.SOUTH,
-
         Direction.WEST,
         Direction.EAST,
-
         Direction.UP
     };
 
@@ -65,11 +71,107 @@ public final class WebModule {
 
             case BOTH -> TargetMode.PLAYER;
         };
+
+        AutoTrap.clear();
     }
 
     public static String getTargetName() {
 
         return targetMode.name();
+    }
+
+    public static void tick(Minecraft mc) {
+
+        if (mc.level != previousLevel) {
+
+            positions.clear();
+            movement.clear();
+
+            previousLevel = mc.level;
+        }
+
+        if (!enabled
+                || !prediction
+                || mc.player == null
+                || mc.level == null) {
+
+            positions.clear();
+            movement.clear();
+
+            return;
+        }
+
+        var entities = mc.level.getEntitiesOfClass(
+
+            LivingEntity.class,
+
+            mc.player.getBoundingBox().inflate(7.0)
+        );
+
+        Map<Integer, Vec3> current = new HashMap<>();
+
+        for (LivingEntity entity : entities) {
+
+            if (entity == mc.player
+                    || !entity.isAlive()
+                    || !validTargetType(entity)) {
+
+                continue;
+            }
+
+            int id = entity.getId();
+
+            Vec3 now = entity.position();
+
+            Vec3 previous = positions.get(id);
+
+            current.put(id, now);
+
+            if (previous == null) {
+
+                movement.put(id, Vec3.ZERO);
+
+                continue;
+            }
+
+            Vec3 difference = now.subtract(previous);
+
+            // Ignore large teleport-like movements.
+            if (difference.lengthSqr() > 4.0) {
+
+                movement.put(id, Vec3.ZERO);
+
+                continue;
+            }
+
+            Vec3 oldVelocity =
+                movement.getOrDefault(id, Vec3.ZERO);
+
+            Vec3 horizontal = new Vec3(
+
+                difference.x,
+
+                0,
+
+                difference.z
+            );
+
+            // Smooth recent movement.
+            Vec3 smoothed = oldVelocity.scale(0.30)
+                .add(horizontal.scale(0.70));
+
+            if (horizontal.lengthSqr() < 0.0001) {
+
+                smoothed = Vec3.ZERO;
+            }
+
+            movement.put(id, smoothed);
+        }
+
+        positions.clear();
+        positions.putAll(current);
+
+        movement.keySet().retainAll(current.keySet());
     }
 
     public static void activate(Minecraft mc) {
@@ -96,10 +198,7 @@ public final class WebModule {
 
         } else {
 
-            message(
-                mc,
-                "Hold cobwebs in either hand."
-            );
+            message(mc, "Hold cobwebs in either hand.");
 
             return;
         }
@@ -110,9 +209,7 @@ public final class WebModule {
 
             message(
                 mc,
-                "No visible "
-                    + getTargetName()
-                    + " target."
+                "No visible " + getTargetName() + " target."
             );
 
             return;
@@ -133,10 +230,17 @@ public final class WebModule {
             if (mc.level.getBlockState(destination)
                     .is(Blocks.COBWEB)) {
 
-                message(
-                    mc,
-                    "Target already has two webs."
-                );
+                message(mc, "Target already has two webs.");
+
+                if (autoTrap) {
+
+                    AutoTrap.watch(
+                        mc,
+                        target,
+                        feet,
+                        feet
+                    );
+                }
 
                 return;
             }
@@ -144,7 +248,7 @@ public final class WebModule {
         } else if (prediction) {
 
             BlockPos predicted =
-                predictPosition(target);
+                predictPosition(mc, target);
 
             if (mc.level.getBlockState(predicted)
                     .canBeReplaced()) {
@@ -156,28 +260,28 @@ public final class WebModule {
         BlockHitResult hit =
             findPlacement(mc, destination);
 
-        // Prediction fallback.
         if (hit == null
                 && !destination.equals(feet)
                 && !existingWeb) {
 
-            hit = findPlacement(mc, feet);
+            destination = feet;
+
+            hit = findPlacement(mc, destination);
         }
 
         if (hit == null) {
 
-            message(
-                mc,
-                "No valid surface in reach."
-            );
+            message(mc, "No valid placement surface.");
 
             return;
         }
 
-        // A single normal interaction per activation.
         var result = mc.gameMode.useItemOn(
+
             mc.player,
+
             hand,
+
             hit
         );
 
@@ -188,16 +292,26 @@ public final class WebModule {
             message(
                 mc,
                 "Interaction sent: "
-                    + target.getDisplayName()
-                        .getString()
+                    + target.getDisplayName().getString()
             );
+
+            if (autoTrap) {
+
+                BlockPos base = existingWeb
+                    ? feet
+                    : destination;
+
+                AutoTrap.watch(
+                    mc,
+                    target,
+                    base,
+                    destination
+                );
+            }
 
         } else {
 
-            message(
-                mc,
-                "Placement interaction rejected."
-            );
+            message(mc, "Placement interaction rejected.");
         }
     }
 
@@ -214,28 +328,20 @@ public final class WebModule {
         Vec3 forward =
             mc.player.getViewVector(1.0F);
 
-        var entities =
-            mc.level.getEntitiesOfClass(
-                LivingEntity.class,
-                mc.player.getBoundingBox()
-                    .inflate(RANGE)
-            );
+        var entities = mc.level.getEntitiesOfClass(
+
+            LivingEntity.class,
+
+            mc.player.getBoundingBox().inflate(RANGE)
+        );
 
         for (LivingEntity entity : entities) {
 
-            if (entity == mc.player) {
-                continue;
-            }
+            if (entity == mc.player
+                    || !entity.isAlive()
+                    || entity.isSpectator()
+                    || entity.isInvisibleTo(mc.player)) {
 
-            if (!entity.isAlive()) {
-                continue;
-            }
-
-            if (entity.isSpectator()) {
-                continue;
-            }
-
-            if (entity.isInvisibleTo(mc.player)) {
                 continue;
             }
 
@@ -251,24 +357,21 @@ public final class WebModule {
             }
 
             Vec3 center =
-                entity.getBoundingBox()
-                    .getCenter();
+                entity.getBoundingBox().getCenter();
 
             Vec3 direction =
-                center.subtract(eye)
-                    .normalize();
+                center.subtract(eye).normalize();
 
-            // Ignore targets outside the forward cone.
             if (forward.dot(direction) < 0.65) {
                 continue;
             }
 
-            // Ignore targets behind solid obstacles.
             if (!mc.player.hasLineOfSight(entity)) {
                 continue;
             }
 
             nearest = entity;
+
             bestDistance = distance;
         }
 
@@ -294,40 +397,74 @@ public final class WebModule {
     }
 
     private static BlockPos predictPosition(
+            Minecraft mc,
             LivingEntity target
     ) {
 
         Vec3 position = target.position();
 
-        Vec3 velocity =
-            target.getDeltaMovement();
+        Vec3 velocity = movement.getOrDefault(
 
-        double offsetX =
-            velocity.x * PREDICTION_TICKS;
+            target.getId(),
 
-        double offsetZ =
-            velocity.z * PREDICTION_TICKS;
-
-        offsetX = Math.max(
-            -MAX_PREDICTION,
-            Math.min(
-                MAX_PREDICTION,
-                offsetX
-            )
+            Vec3.ZERO
         );
 
-        offsetZ = Math.max(
-            -MAX_PREDICTION,
-            Math.min(
-                MAX_PREDICTION,
-                offsetZ
-            )
-        );
+        if (velocity.lengthSqr() < 0.0004) {
+
+            return target.blockPosition();
+        }
+
+        Vec3 towardPlayer =
+            mc.player.position().subtract(position);
+
+        towardPlayer = new Vec3(
+
+            towardPlayer.x,
+
+            0,
+
+            towardPlayer.z
+        ).normalize();
+
+        double directionalSpeed =
+            velocity.dot(towardPlayer);
+
+        double predictionTicks;
+
+        if (directionalSpeed > 0.04) {
+
+            // Approaching.
+            predictionTicks = 1.5;
+
+        } else if (directionalSpeed < -0.04) {
+
+            // Retreating.
+            predictionTicks = 2.0;
+
+        } else {
+
+            // Strafing.
+            predictionTicks = 1.7;
+        }
+
+        Vec3 offset =
+            velocity.scale(predictionTicks);
+
+        if (offset.lengthSqr()
+                > MAX_PREDICTION * MAX_PREDICTION) {
+
+            offset = offset.normalize()
+                .scale(MAX_PREDICTION);
+        }
 
         return BlockPos.containing(
-            position.x + offsetX,
+
+            position.x + offset.x,
+
             position.y,
-            position.z + offsetZ
+
+            position.z + offset.z
         );
     }
 
@@ -342,8 +479,7 @@ public final class WebModule {
             return null;
         }
 
-        Vec3 eye =
-            mc.player.getEyePosition();
+        Vec3 eye = mc.player.getEyePosition();
 
         double reach =
             mc.player.blockInteractionRange();
@@ -356,11 +492,9 @@ public final class WebModule {
             var state =
                 mc.level.getBlockState(support);
 
-            if (state.isAir()) {
-                continue;
-            }
+            if (state.isAir()
+                    || state.canBeReplaced()) {
 
-            if (state.canBeReplaced()) {
                 continue;
             }
 
@@ -385,22 +519,21 @@ public final class WebModule {
                 continue;
             }
 
-            BlockHitResult hit =
-                mc.level.clip(
+            BlockHitResult hit = mc.level.clip(
 
-                    new ClipContext(
+                new ClipContext(
 
-                        eye,
+                    eye,
 
-                        hitPosition,
+                    hitPosition,
 
-                        ClipContext.Block.OUTLINE,
+                    ClipContext.Block.OUTLINE,
 
-                        ClipContext.Fluid.NONE,
+                    ClipContext.Fluid.NONE,
 
-                        mc.player
-                    )
-                );
+                    mc.player
+                )
+            );
 
             if (hit.getType()
                     != HitResult.Type.BLOCK) {
@@ -408,8 +541,7 @@ public final class WebModule {
                 continue;
             }
 
-            if (!hit.getBlockPos()
-                    .equals(support)) {
+            if (!hit.getBlockPos().equals(support)) {
 
                 continue;
             }
@@ -433,9 +565,11 @@ public final class WebModule {
         if (mc.player != null) {
 
             mc.player.displayClientMessage(
+
                 Component.literal(
                     "WEB | " + text
                 ),
+
                 true
             );
         }
